@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Pool } from "pg";
+import { isMissingFile } from "../util/fs.ts";
 import { subscriptionKey, type Subscription } from "./types.ts";
 
 export type StoreResult<T> =
@@ -65,16 +66,12 @@ const CREATE_TABLE = `
   )
 `;
 
-function message(err: unknown): string {
-  return errorMessage(err);
-}
-
 function ok<T>(value: T): StoreResult<T> {
   return { ok: true, value };
 }
 
 function fail<T>(err: unknown): StoreResult<T> {
-  return { ok: false, reason: message(err) };
+  return { ok: false, reason: errorMessage(err) };
 }
 
 /** Postgres row → Subscription, coercing the flat unique-key columns back. */
@@ -196,7 +193,7 @@ function createJsonStore(path: string): SubscriptionStore {
     try {
       raw = await readFile(path, "utf8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (isMissingFile(err)) return [];
       throw err;
     }
     const parsed = JSON.parse(raw) as { subscriptions?: unknown };

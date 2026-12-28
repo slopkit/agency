@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   buildSpecRuns,
-  findSpecRun,
   planIdentity,
   toPlanEntry,
   type PlanEntry,
@@ -224,11 +223,5 @@ describe("buildSpecRuns", () => {
       sessions: [],
     });
     expect(runs.map((r) => r.slug)).toEqual(["big", "small"]);
-  });
-});
-
-describe("findSpecRun", () => {
-  it("returns null for an unknown slug", () => {
-    expect(findSpecRun([], "nope")).toBeNull();
   });
 });

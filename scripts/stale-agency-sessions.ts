@@ -35,6 +35,7 @@
  * Env: RIG_RUNTIME_URL; RIG_RUNTIME_TOKEN (the administrative token: only it
  * lists every session and token); the relay's RIG_TOKEN_<ROLE> values.
  */
+import { errorMessage } from "../src/errors.ts";
 import { roleOfSessionName, roleRigTokenVar } from "../src/runtime/rig-tokens.ts";
 
 type SessionRow = {
@@ -195,7 +196,7 @@ export async function runStaleSessions(
 
 if (import.meta.main) {
   runStaleSessions(process.argv.slice(2), process.env).catch((error) => {
-    console.error((error as Error).message);
+    console.error(errorMessage(error));
     process.exit(1);
   });
 }

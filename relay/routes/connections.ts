@@ -1,18 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { verifyGitHubSignature } from "../../src/forge/github-events.ts";
 import type { TenantRegistry } from "../../src/tenants/registry.ts";
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { TokenProvider } from "../../src/tenants/tokens.ts";
 import type { ForgeConnection } from "../../src/tenants/types.ts";
 import {
   createConnectionHandlers,
-  readWebhookBody,
+  readSignedGitHubDelivery,
   type ConnectionHandlerBuilder,
   type ConnectionHandlers,
-  type GitHubDelivery,
   type RelayHandler,
 } from "../connection-handlers.ts";
-import { sendBody, sendText } from "../reply.ts";
+import { sendBody } from "../reply.ts";
 import type { RouteHandler } from "./types.ts";
 
 export type ConnectionsRouteDeps = {
@@ -82,8 +80,6 @@ export function createConnectionsHandler(
       sendBody(res, 404, "not found");
       return;
     }
-    const raw = await readWebhookBody(req, res);
-    if (raw === null) return;
     let secret: string | null;
     try {
       secret = await tokensFor(connection).webhookSecret();
@@ -91,24 +87,9 @@ export function createConnectionsHandler(
       unavailable(res, id, error);
       return;
     }
-    if (
-      !verifyGitHubSignature(
-        secret ?? "",
-        raw,
-        String(req.headers["x-hub-signature-256"] ?? ""),
-      )
-    ) {
-      sendText(res, 401, "unauthorized");
-      return;
-    }
-    let payload: GitHubDelivery;
-    try {
-      payload = JSON.parse(raw) as GitHubDelivery;
-    } catch {
-      sendBody(res, 400, "body is not JSON");
-      return;
-    }
-    await deliver(req, res, connection, payload, raw, search);
+    const delivery = await readSignedGitHubDelivery(req, res, secret);
+    if (delivery === null) return;
+    await deliver(req, res, connection, delivery.payload, delivery.raw, search);
   };
 
   return async (req, res, url) => {

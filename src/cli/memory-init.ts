@@ -19,6 +19,7 @@
  * (`src/tenants/memory-repo.ts`), so sessions created after that have
  * memory. The agents seed the layout on their first write.
  */
+import { errorMessage } from "../errors.ts";
 import { GITHUB_MEMORY_REPO } from "../memory/backend.ts";
 import { runProcess, type ProcessResult } from "../util/process.ts";
 
@@ -181,7 +182,7 @@ if (import.meta.main) {
         : `Memory is on for ${args.owner}: new agent sessions get it within five minutes.`,
     );
   } catch (err) {
-    console.error(`memory:init: ${(err as Error).message}`);
+    console.error(`memory:init: ${errorMessage(err)}`);
     process.exit(1);
   }
 }

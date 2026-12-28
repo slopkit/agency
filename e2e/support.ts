@@ -1,11 +1,12 @@
 /**
- * Shared support for the Hunt steps.
+ * Shared harness for the Step definitions.
  *
- * The step files hold Scenario state, route answers and assertions. This
- * module owns the local servers, reply helpers, request body reader, process
- * runner, fake Rig runtime session server, route-table forge server and the
- * inherited-environment scrub. It lives outside `steps/**`, so Hunt does not
- * load it as step definitions.
+ * Every Step file that runs a checkout CLI or stands up a fake forge needs the
+ * same support: the checkout root, a loopback HTTP server that records every
+ * request, JSON, raw and 204 replies, a request body reader, a process runner
+ * for jobs and long-running servers, fake Rig and forge servers, and the
+ * inherited-environment scrub. This module sits outside `steps/**`, so Hunt
+ * does not load it as step definitions.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 export const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
+  "..",
 );
 
 export type RecordedRequest = {
@@ -59,7 +60,7 @@ export async function freeLoopbackPort(): Promise<number> {
 }
 
 /** Start a loopback server on an ephemeral port, recording every request. */
-export async function startServer(handler: ServerHandler): Promise<LocalServer> {
+export async function listen(handler: ServerHandler): Promise<LocalServer> {
   const requests: RecordedRequest[] = [];
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -167,7 +168,7 @@ function sendAnswer(res: ServerResponse, answer: RouteAnswer): void {
  * 404 and a throwing handler answers 500.
  */
 export async function startRouteServer(routes: Route[]): Promise<RouteServer> {
-  return await startServer(async (_req: IncomingMessage, res: ServerResponse, request: RecordedRequest) => {
+  return await listen(async (_req: IncomingMessage, res: ServerResponse, request: RecordedRequest) => {
     for (const route of routes) {
       if (route.method !== request.method) continue;
       let match: RegExpMatchArray | null = null;
@@ -327,27 +328,29 @@ function spawnNode(
   return { child, output: () => ({ stdout, stderr }) };
 }
 
-export type ProcessResult = {
+export type ScriptResult = {
   stdout: string;
   stderr: string;
   code: number | null;
 };
 
 /**
- * Run a checkout script under `node --experimental-strip-types` to exit,
- * capturing stdout, stderr and exit code; the child is killed on timeout.
+ * Run a checkout entry point (`script` is repo-relative) under Node's
+ * strip-types mode to completion, capturing stdout, stderr and exit code;
+ * the child is killed on timeout. `label` names the run in a timeout line and
+ * defaults to the script path.
  */
-export async function runNode(
-  script: string,
-  options: {
-    args?: string[];
-    env?: NodeJS.ProcessEnv;
-    timeoutMs: number;
-    label: string;
-  },
-): Promise<ProcessResult> {
-  const { child, output } = spawnNode(script, options);
-  return await new Promise<ProcessResult>((resolve, reject) => {
+export async function runScript(opts: {
+  script: string;
+  args?: string[];
+  env: NodeJS.ProcessEnv;
+  label?: string;
+  timeoutMs?: number;
+}): Promise<ScriptResult> {
+  const label = opts.label ?? opts.script;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const { child, output } = spawnNode(opts.script, opts);
+  return await new Promise<ScriptResult>((resolve, reject) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (done: () => void): void => {
@@ -361,11 +364,11 @@ export async function runNode(
       finish(() =>
         reject(
           new Error(
-            `${options.label} did not exit in ${options.timeoutMs / 1000}s: ${output().stderr}`,
+            `${label} did not exit in ${timeoutMs / 1000}s: ${output().stderr}`,
           ),
         ),
       );
-    }, options.timeoutMs);
+    }, timeoutMs);
     child.on("error", (error: Error) => finish(() => reject(error)));
     child.on("close", (code: number | null) => {
       finish(() => resolve({ ...output(), code }));
@@ -464,7 +467,7 @@ export async function startRigServer(
 ): Promise<LocalServer> {
   const createReplyStatus = options.createReplyStatus ?? "running";
   const storedStatus = options.storedStatus ?? createReplyStatus;
-  return await startServer(async (req: IncomingMessage, res: ServerResponse) => {
+  return await listen(async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const method = req.method ?? "GET";
     const parts = url.pathname.split("/").filter(Boolean);

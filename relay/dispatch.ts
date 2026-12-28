@@ -35,6 +35,7 @@ import {
 import { classifyProviderRefusal } from "../src/runtime/provider-refusal.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
+import { roleAgentName } from "../src/runtime/rig-tokens.ts";
 import { mintOperatorControlToken, refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 
 /** `mintOperatorControlToken` for operator session `session`. */
@@ -50,7 +51,11 @@ import {
   buildStartPrompt,
   dispatchOperatorStart,
 } from "../src/cli/operator-start.ts";
+import { withRetry } from "../src/gitlab/retry.ts";
+import { WAKE_PATIENCE } from "../src/agent-ci/wake-context.ts";
+import { isRuntimeUnreachable } from "../src/runtime/dispatch-retry.ts";
 import { getRelayObservability } from "./observability.ts";
+import { waitForRuntime, wakeSleep, withStopCause, type WakeTries } from "./runtime-wait.ts";
 import {
   indexerMentionPrompt,
   mrPayload,
@@ -189,11 +194,6 @@ export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string 
   return `${host}/agency-${role}:latest`;
 }
 
-/** Leaf agent name for the trigger route (`:agent` path segment). */
-export function agencyLeaf(role: string): string {
-  return `agency-${role}`;
-}
-
 export type DispatchDeps = {
   client: RuntimeApi;
   /**
@@ -269,13 +269,24 @@ export type DispatchDeps = {
 
 // Rig creates sessions inline. A heavy agent image (tester's agent-browser)
 // can exceed Cloudflare's 100s origin timeout (524); retry so the warmed store
-// closure lets a later attempt land.
+// closure lets a later attempt land. An unreachable runtime (503, no origin) is
+// not counted here: `waitForRuntime` waits a rollout out.
 const TRIGGER_RETRY_ATTEMPTS = 3;
 const TRIGGER_RETRY_BACKOFF_MS = [5_000, 20_000];
 
 function isTransientTriggerStatus(status: number): boolean {
   // 0 = network/aborted request; 429 = rate limited; 5xx includes CF 524.
   return status === 0 || status === 429 || status >= 500;
+}
+
+/** A trigger the runtime was not there to take; `status` makes it retryable. */
+class TriggerUnreachableError extends Error {
+  status: number;
+  constructor(name: string, status: number) {
+    super(`trigger failed name=${name} status=${status}`);
+    this.name = "TriggerUnreachableError";
+    this.status = status;
+  }
 }
 
 function relayLog(message: string): void {
@@ -853,12 +864,18 @@ function lifecycleDeps(
   };
 }
 
-/** Trigger a session upsert; on a pinned-dead 409, delete and retry once. */
+/**
+ * Trigger a session upsert; on a pinned-dead 409, delete and retry once.
+ *
+ * `sentAt` is when the first trigger the runtime may have taken went out. A
+ * wait for the runtime can take minutes, in which an earlier turn still writes;
+ * the silence window starts here so that output is not read as this wake's.
+ */
 async function triggerWork(
   work: AgentWork,
   prompt: string,
   deps: DispatchDeps,
-): Promise<{ id: string; action: "trigger" }> {
+): Promise<{ id: string; action: "trigger"; sentAt: string }> {
   const name = agencySessionNameFor(work);
   const payload = mrPayload(work, prompt);
   // The token lookup stays here: `KIT_TOKEN_<ROLE>` is the relay's spelling of
@@ -873,14 +890,29 @@ async function triggerWork(
     ...(deps.env ? { env: deps.env } : {}),
   });
   const input: TriggerInput = {
-    agent: agencyLeaf(work.role),
+    agent: roleAgentName(work.role),
     sessionName: name,
     payload,
     ...(env ? { env } : {}),
   };
-  if (deps.resolveClone) {
+  const resolveClone = deps.resolveClone;
+  if (resolveClone) {
+    let failure: unknown;
     try {
-      const clone = await deps.resolveClone(work);
+      // The same patience the preflight read has: a forge that stops answering
+      // for a moment must not cost the wake.
+      const clone = await withRetry(() => resolveClone(work), {
+        ...WAKE_PATIENCE,
+        sleep: deps.sleep ?? wakeSleep,
+        ...(deps.now ? { now: deps.now } : {}),
+        onRetry: (error, attempt, delayMs) => {
+          failure = error;
+          relayLog(
+            `trigger clone transient name=${name} attempt=${attempt} ` +
+              `retry in ${delayMs}ms: ${errorMessage(error)}`,
+          );
+        },
+      });
       input.workdirClone = clone.cloneUrl;
       input.workdirRef = clone.branch;
       const depth = cloneDepthForRole(work.role);
@@ -889,7 +921,8 @@ async function triggerWork(
         `trigger clone ok name=${name} url=${clone.cloneUrl} ref=${clone.branch}` +
           ` depth=${depth ?? "default"}`,
       );
-    } catch (error) {
+    } catch (caught) {
+      const error = withStopCause(caught, failure);
       const message = errorMessage(error);
       console.error(`relay: trigger clone failed name=${name}: ${message}`);
       throw error;
@@ -901,9 +934,25 @@ async function triggerWork(
   // Rig creates the session inline, so a heavy agent image (tester) can exceed
   // Cloudflare's 100s origin timeout (524). Retry transient failures: the first
   // attempt warms the store closure, so a later attempt lands.
-  const sleep = deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-  let result = await deps.client.trigger(input);
+  const sleep = deps.sleep ?? wakeSleep;
+  const tries: WakeTries = { count: 0 };
+  const stamp = () => new Date(deps.now?.() ?? Date.now()).toISOString();
+  let sentAt = stamp();
+  let maybeTaken = false;
+  const send = () =>
+    waitForRuntime(
+      `trigger name=${name}`,
+      async () => {
+        if (!maybeTaken) sentAt = stamp();
+        const answer = await deps.client.trigger(input);
+        const refused = new TriggerUnreachableError(name, answer.status);
+        if (!answer.ok && isRuntimeUnreachable(refused)) throw refused;
+        maybeTaken = true;
+        return answer;
+      },
+      { log: relayLog, tries, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
+    );
+  let result = await send();
   for (
     let attempt = 2;
     !result.ok && isTransientTriggerStatus(result.status) &&
@@ -916,14 +965,21 @@ async function triggerWork(
       `trigger transient name=${name} status=${result.status} → ` +
         `retry ${attempt}/${TRIGGER_RETRY_ATTEMPTS} in ${delay}ms`,
     );
-    await sleep(delay);
-    result = await deps.client.trigger(input);
+    try {
+      await sleep(delay);
+    } catch (error) {
+      throw withStopCause(
+        error,
+        new Error(`trigger failed name=${name} status=${result.status}`),
+      );
+    }
+    result = await send();
   }
   if (result.ok) {
     relayLog(
       `trigger accepted name=${name} status=${result.status} session=${result.session ?? "(none)"}`,
     );
-    return { id: result.session ?? name, action: "trigger" };
+    return { id: result.session ?? name, action: "trigger", sentAt };
   }
   if (result.status === 409) {
     relayLog(
@@ -931,10 +987,12 @@ async function triggerWork(
     );
     const existing = await deps.client.getByName(name);
     if (existing) await deps.client.delete(existing.id);
-    const retry = await deps.client.trigger(input);
+    // A fresh session follows, so its first send is the one to watch from.
+    maybeTaken = false;
+    const retry = await send();
     if (retry.ok) {
       relayLog(`trigger retry ok name=${name} session=${retry.session ?? "(none)"}`);
-      return { id: retry.session ?? name, action: "trigger" };
+      return { id: retry.session ?? name, action: "trigger", sentAt };
     }
     throw new Error(`trigger retry failed name=${name} status=${retry.status}`);
   }
@@ -1109,9 +1167,9 @@ async function dispatchWork(
   // The wake text is written in GitLab's words; a GitHub session reads its own.
   prompt = forgeText(prompt, forgeKindFromEnv(deps.env ?? process.env));
 
-  // Stamped once per wake, before the dispatch attempt: it seeds the silence
-  // window *and* the failure-note key, so the throw path and the detector agree
-  // on which wake they are talking about (and two wakes on one MR differ).
+  // Stamped once per wake, before the dispatch attempt: it seeds the
+  // failure-note key, so the throw path and the silence detector agree on which
+  // wake they are talking about (and two wakes on one MR differ).
   const dispatchedAt = new Date(deps.now?.() ?? Date.now()).toISOString();
   try {
     // A conversation-scoped role needs create-time env (the role's PAT, the
@@ -1124,15 +1182,18 @@ async function dispatchWork(
           obs.recordEvent({ ...baseEvent, ...outcome });
         },
       };
-      return await dispatchConversationSession(
-        work,
-        prompt,
-        conversationRole(work, prompt, deps, lifecycle),
-        lifecycle,
+      const role = conversationRole(work, prompt, deps, lifecycle);
+      // Only a read is repeated. A prompt here answers when the whole turn
+      // ends, so an outage in the middle of one must not send it again.
+      await waitForRuntime(
+        `dispatch lookup name=${role.name}`,
+        () => deps.client.getByName(role.name),
+        { log: relayLog, ...(deps.sleep ? { sleep: deps.sleep } : {}) },
       );
+      return await dispatchConversationSession(work, prompt, role, lifecycle);
     }
 
-    const triggered = await triggerWork(work, prompt, deps);
+    const { sentAt, ...triggered } = await triggerWork(work, prompt, deps);
     relayLog(
       `dispatch done action=trigger name=${triggered.id}`,
     );
@@ -1145,8 +1206,12 @@ async function dispatchWork(
     // Watch the conversation for the visible reply: a wake the runtime took and
     // left silent posts its note (option (a)). Scheduled, not awaited — the
     // webhook must not hold the connection for the window.
-    scheduleSilenceCheck(wakeSilence(work, deps), dispatchedAt, () =>
-      retryTriggeredWake(work, prompt, deps));
+    scheduleSilenceCheck(
+      wakeSilence(work, deps),
+      dispatchedAt,
+      () => retryTriggeredWake(work, prompt, deps),
+      sentAt,
+    );
     return triggered;
   } catch (error) {
     const message = errorMessage(error);

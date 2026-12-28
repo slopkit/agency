@@ -9,7 +9,7 @@
  * state. Absent or empty is dry run: a failing check is reported and the page
  * is still written.
  */
-import { commaListIncludes } from "../util/comma-list.ts";
+import { projectListIncludes } from "../util/comma-list.ts";
 
 /** Creator configuration: a comma list of the projects whose checks refuse. */
 export const INDEXER_ENFORCED_PROJECTS_ENV = "KIT_INDEXER_ENFORCED_PROJECTS";
@@ -21,9 +21,8 @@ export function indexerProjectEnforced(
   projectPath: string | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
-  const path = (projectPath ?? "").trim() || env.CI_PROJECT_PATH?.trim() || "";
-  if (!path) return false;
-  return commaListIncludes(env[INDEXER_ENFORCED_PROJECTS_ENV], path);
+  const path = (projectPath ?? "").trim() || env.CI_PROJECT_PATH;
+  return projectListIncludes(env[INDEXER_ENFORCED_PROJECTS_ENV], path);
 }
 
 /** The create-env fragment that carries a project's enforced state. */

@@ -266,7 +266,7 @@ export async function runVerify(
         return {
           ok: false,
           unavailable: true,
-          detail: `cannot read the manifest: ${(error as Error).message}`,
+          detail: `cannot read the manifest: ${errorMessage(error)}`,
         };
       }
       if (!manifest.scripts || !(check.name in manifest.scripts)) {

@@ -56,6 +56,16 @@ const DEFAULT_GLOBAL_LINES = 600;
 const DEFAULT_MIN_FILES = 5;
 const DEFAULT_MAX_MODULES = 15;
 
+/** The nearest module directory at or above `path` that `isModule` accepts, or "". */
+function owningDir(path: string, isModule: (dir: string) => boolean): string {
+  let dir = dirname(path) === "." ? "" : dirname(path);
+  for (;;) {
+    if (isModule(dir)) return dir;
+    if (!dir) return "";
+    dir = dirname(dir) === "." ? "" : dirname(dir);
+  }
+}
+
 /** `src/indexer` → `src-indexer`; the root is `root`. */
 export function moduleSlug(dir: string): string {
   if (!dir) return "root";
@@ -94,14 +104,8 @@ export function selectModules(
     .slice(0, max)
     .map(([dir]) => dir);
 
-  const moduleOf = (path: string): string => {
-    let dir = dirname(path) === "." ? "" : dirname(path);
-    for (;;) {
-      if (candidates.includes(dir)) return dir;
-      if (!dir) return "";
-      dir = dirname(dir) === "." ? "" : dirname(dir);
-    }
-  };
+  const moduleOf = (path: string): string =>
+    owningDir(path, (dir) => candidates.includes(dir));
 
   const byModule = new Map<string, MapFile[]>();
   for (const file of files) {
@@ -149,14 +153,8 @@ function header(input: MapInput): string[] {
 
 function importsMermaid(modules: readonly MapModule[], files: readonly MapFile[]): string[] {
   const index = new Map(modules.map((module, i) => [module.dir, `m${i}`]));
-  const moduleOf = (path: string): string => {
-    let dir = dirname(path) === "." ? "" : dirname(path);
-    for (;;) {
-      if (index.has(dir)) return dir;
-      if (!dir) return "";
-      dir = dirname(dir) === "." ? "" : dirname(dir);
-    }
-  };
+  const moduleOf = (path: string): string =>
+    owningDir(path, (dir) => index.has(dir));
   const edges = new Set<string>();
   for (const file of files) {
     const from = moduleOf(file.path);
@@ -239,14 +237,8 @@ export function renderModuleMap(
   module: MapModule,
   pagePathByDir: ReadonlyMap<string, string>,
 ): string {
-  const dirOf = (path: string): string => {
-    let dir = dirname(path) === "." ? "" : dirname(path);
-    for (;;) {
-      if (pagePathByDir.has(dir)) return dir;
-      if (!dir) return "";
-      dir = dirname(dir) === "." ? "" : dirname(dir);
-    }
-  };
+  const dirOf = (path: string): string =>
+    owningDir(path, (dir) => pagePathByDir.has(dir));
   const own = input.files
     .filter((file) => dirOf(file.path) === module.dir)
     .sort((a, b) => a.path.localeCompare(b.path));
@@ -300,10 +292,5 @@ export function buildMapPages(input: MapInput): MapOutput {
 /** Which module a file belongs to, for callers that need the mapping alone. */
 export function moduleFor(path: string, modules: readonly MapModule[]): string {
   const selected = new Map(modules.map((module) => [module.dir, module]));
-  let dir = dirname(path) === "." ? "" : dirname(path);
-  for (;;) {
-    if (selected.has(dir)) return dir;
-    if (!dir) return "";
-    dir = dirname(dir) === "." ? "" : dirname(dir);
-  }
+  return owningDir(path, (dir) => selected.has(dir));
 }

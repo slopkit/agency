@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_AGENT_ROLES,
+  docsMergeReady,
   HUMAN,
   KIT,
   LABEL_CATALOG,
@@ -21,6 +22,20 @@ describe("parseMrStatus", () => {
       STATUS.ready,
     );
     expect(parseMrStatus([KIT.spec])).toBeNull();
+  });
+});
+
+describe("docsMergeReady", () => {
+  it("accepts a docs MR at deploy approval or approved without preview", () => {
+    expect(docsMergeReady([KIT.docs, STATUS.deployApproved])).toBe(true);
+    expect(docsMergeReady([KIT.docs, STATUS.approved])).toBe(true);
+  });
+
+  it("refuses preview, earlier statuses and non-docs MRs", () => {
+    expect(docsMergeReady([KIT.docs, KIT.preview, STATUS.approved])).toBe(false);
+    expect(docsMergeReady([KIT.docs, STATUS.readyForReview])).toBe(false);
+    expect(docsMergeReady([KIT.task, STATUS.deployApproved])).toBe(false);
+    expect(docsMergeReady([])).toBe(false);
   });
 });
 

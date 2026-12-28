@@ -5,6 +5,7 @@
  * never runs it.
  */
 import { gitlabFetch } from "../gitlab/http.ts";
+import { ENROLMENT_FILES } from "../relay/forge-lane.ts";
 
 export type EnrolledProject = {
   id: string;
@@ -15,7 +16,6 @@ export type EnrolledProject = {
   headSha?: string;
 };
 
-const CONFIG_FILES = [".slopkit/config.ts", ".slopkit/config.mjs"];
 const PAGE_LIMIT = 20;
 
 export async function listEnrolledGitLabProjects(opts: {
@@ -49,7 +49,7 @@ export async function listEnrolledGitLabProjects(opts: {
       if (!branch || project.empty_repo) continue;
       const base = `/projects/${project.id}/repository`;
       let enrolled = false;
-      for (const file of CONFIG_FILES) {
+      for (const file of ENROLMENT_FILES) {
         const head = await call(
           `${base}/files/${encodeURIComponent(file)}?ref=${encodeURIComponent(branch)}`,
           "HEAD",

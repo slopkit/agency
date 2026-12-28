@@ -32,6 +32,7 @@ import {
   withRetry,
 } from "../src/gitlab/retry.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
+import { agentUsernameForRole } from "../src/agents/role-username.ts";
 import { agencySessionName } from "../src/runtime/session.ts";
 import {
   didWork,
@@ -42,7 +43,6 @@ import {
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentReportNote,
-  agentUsername,
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
@@ -653,7 +653,7 @@ type StaleImageFinding = {
  * failure. Any other role's question is a genuine block on either ref.
  */
 function questionFromPreviousImages(question: QuestionFinding): boolean {
-  return question.asker === agentUsername("planner") &&
+  return question.asker === agentUsernameForRole("planner") &&
     process.env.CI_PIPELINE_SOURCE === "merge_request_event";
 }
 
@@ -1122,14 +1122,20 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     record("Create kit::spec MR", true);
     console.log(`  !${specMr.iid} ${specMr.web_url}`);
 
-    console.log("\n[6b] Pushing SPEC.md with mr_iid to exercise webhook upsert…");
+    console.log("\n[6b] Pushing SPEC.md with mr_iid to exercise push sync…");
+    // Push sync mirrors the file's title and leaves the description alone, so
+    // one mark goes in each: the title must arrive and the body must not.
     const syncMark = `kit-push-sync-${Date.now()}`;
     const specPath = join(work, ".slopkit", "specs", "demo", "SPEC.md");
     const specParsed = parseFrontmatter(await readFile(specPath, "utf8"));
     await writeFile(
       specPath,
       serializeFrontmatter(
-        { ...specParsed.frontmatter, mr_iid: specMr.iid },
+        {
+          ...specParsed.frontmatter,
+          mr_iid: specMr.iid,
+          title: `SPEC: demo ${syncMark}`,
+        },
         `${specParsed.body.trimEnd()}\n\n${syncMark}\n`,
       ),
     );
@@ -1138,18 +1144,22 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     if (!r.ok) throw new Error(`commit spec sync mark: ${r.out}`);
     r = await run("git", ["push", "origin", "spec/demo"], work);
     if (!r.ok) throw new Error(`push spec sync mark: ${r.out}`);
-    await waitFor(
-      "push webhook upserted spec MR description",
+    const synced = await waitFor(
+      "push webhook mirrored the spec title to its MR",
       async () => {
-        const mr = await apiJson<{ description?: string }>(
+        const mr = await apiJson<{ title?: string; description?: string }>(
           `/projects/${projectId}/merge_requests/${specMr.iid}`,
         );
-        return (mr.description ?? "").includes(syncMark) ? true : null;
+        return (mr.title ?? "").includes(syncMark) ? mr : null;
       },
       180_000,
       { onTimeout: () => dumpPushSyncLines(projectId) },
     );
-    record("Push webhook upserted spec MR from .slopkit", true, syncMark);
+    record("Push webhook mirrored the spec title from .slopkit", true, syncMark);
+    if ((synced.description ?? "").includes(syncMark)) {
+      throw new Error("push sync copied the spec body into the MR description");
+    }
+    record("Push sync left the spec body out of the description", true);
 
     console.log("  kicking label dispatch (spec MR is test-opened)…");
     await kickKitStatusDispatch(projectId, specMr.iid);

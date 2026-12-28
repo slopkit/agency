@@ -6,6 +6,7 @@ import {
   dispatchDailySession,
   dispatchExitCode,
   reportDispatchError,
+  runDailyEntrypoint,
   type DailySessionClient,
   type DailySessionResult,
 } from "./daily-session.ts";
@@ -216,6 +217,46 @@ describe("reportDispatchError", () => {
     const config = new Error("KIT_TOKEN_JANITOR is not set");
     reportDispatchError(config, (line) => lines.push(line));
     expect(lines).toEqual(["steward-daily dispatch unconfirmed", config]);
+  });
+});
+
+describe("runDailyEntrypoint", () => {
+  it("prints the summary line a lane returns", async () => {
+    const lines: string[] = [];
+    let exited: number | null = null;
+    await runDailyEntrypoint(async () => "guardian-daily prompt id=s1 pruned=0 verdict=accepted", {
+      log: (line) => lines.push(line),
+      exit: (code) => {
+        exited = code;
+      },
+    });
+    expect(lines).toEqual([
+      "guardian-daily prompt id=s1 pruned=0 verdict=accepted",
+    ]);
+    expect(exited).toBeNull();
+  });
+
+  it("prints nothing when the lane logs its own run", async () => {
+    const lines: string[] = [];
+    await runDailyEntrypoint(async () => undefined, {
+      log: (line) => lines.push(line),
+    });
+    expect(lines).toEqual([]);
+  });
+
+  it("reports a dispatch failure and exits with its code", async () => {
+    const logged: unknown[] = [];
+    let exited: number | null = null;
+    await runDailyEntrypoint(async () => {
+      throw new DispatchUnconfirmedError("guardian-daily create unconfirmed");
+    }, {
+      logError: (line) => logged.push(line),
+      exit: (code) => {
+        exited = code;
+      },
+    });
+    expect(logged).toEqual(["guardian-daily create unconfirmed"]);
+    expect(exited).toBe(DISPATCH_TEMPFAIL_EXIT);
   });
 });
 

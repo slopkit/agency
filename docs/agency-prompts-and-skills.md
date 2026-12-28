@@ -87,6 +87,11 @@ intent:
 
 - One `mr_set_status` call per transition; it also applies draft/undraft and
   posts the changes-requested note.
+- `mr_set_status` writes only while the MR is still at the status it read, or
+  already at the target. When another role has moved it on, or sent it back
+  after this call's own write landed, the call writes nothing and answers
+  `movedOn` with the current status. A session cut off by a runtime rollout
+  replays its last call, and the replay must not undo a newer status.
 - `status::approved` is a signal to the tester, not a GitLab approval.
 - Review/test rounds are capped at 10 since the last human answer or `blocked`.
 - `status::blocked` is a person's stop; agents never set it. On budget
@@ -117,7 +122,11 @@ intent:
   label) clears it and wakes the role.
 - A check that fails for a reason the change did not cause is restarted with
   `mr_restart_job`, at most twice, before a person is asked.
-- Talk to the human with `mr_comment` for summaries.
+- A note is for a person who already has the diff, description, plan, pipeline and
+  status label in view, so it carries only what those do not show: a verdict and
+  its findings, a check that failed or could not run, a decision and its reason.
+  When there is nothing to add, one sentence is the whole note. `code-review` and
+  `testing` show the shape.
 - Say what you are starting, once: when this wake will change something, call
   `mr_announce` with one sentence naming the work before the read that takes
   minutes. A wake that asks nothing of the role posts no note, so a start note
@@ -230,15 +239,17 @@ Verifies behaviour and sends the deploy signal.
   run it against the preview as the suite's README says, add on its own
   initiative the Scenario for each experience change (the first one when the
   suite is empty), and push the Feature, Steps, and read Snapshots to the MR
-  branch before setting a status. For an experience change, publish the
-  run's Scenario screenshots in an MR comment so a person can review the result.
+  branch before setting a status. Whenever a Scenario opened a browser, publish
+  the run's screenshots in an MR comment, refactors included, and add a short
+  `agent-browser record` recording when the MR changes a UI flow. Send the run
+  to the hosted Hunt service and link it from the same comment.
   The tester is the human in the UI loop — no human is available in this
   automated flow — so the design decision is the tester's. Run
   `impeccable critique` or `audit` against the preview, compare it to
   `PRODUCT.md`/`DESIGN.md` and the plan, and set `changes-requested` with
   specific mandatory comments when the UI is not up to standard. Only a passing
   UI gets `deploy-approved`. Never approve an MR.
-- **Tools:** announce, comment (with screenshot attachments), set status, ask
+- **Tools:** announce, comment (with screenshots and recordings), set status, ask
   human, restart job, push branch, memory.
 
 ### Documenter — Barbara
@@ -604,8 +615,8 @@ intended state until it lands.
 - **The tester owns the Hunt scenario lane.** It composes the `hunt` layer, so
   it runs the project's Gherkin Scenarios against the preview and writes the
   Scenario an experience change needs. A Scenario the tester writes lands on the
-  MR branch with `git_push_branch`, and its run screenshots are uploaded into an
-  MR comment, so the developer reviews the failing product and a person reviews
+  MR branch with `git_push_branch`, and its run screenshots, with a recording of
+  a changed UI flow, are uploaded into an MR comment, so the developer reviews the failing product and a person reviews
   the end result instead of trusting a green pipeline. The tester still does not
   merge or approve; it hands a passing MR to the documenter.
 - **The browser is on the roles that need it.** `agent-browser` and chromium are

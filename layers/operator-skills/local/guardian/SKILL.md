@@ -77,5 +77,6 @@ needs with `mr_comment`. This lane has no branch write: when the fix needs a cha
 to the branch itself, `mr_ask_human` with one note instead of attempting it.
 
 ## Finish
-Comment on the spec MR (or the fix MR) with what you did. Write a one-line
+On a fix MR, leave one sentence with the verdict: the violation is resolved, or what
+is left. A spec MR explains itself. Write a one-line
 `daily/<date>.md` via `memory_write` (role scope `guardian`).

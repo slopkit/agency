@@ -17,6 +17,7 @@
  *   (`src/tenants/tenant-runtime-token.ts`).
  */
 
+import { errorMessage } from "../errors.ts";
 import { CONTROL_TOKEN_UPLOAD } from "./session-control.ts";
 
 /** What `POST /v1/tokens` takes (the fields the relay uses). */
@@ -150,7 +151,7 @@ async function mintOperatorControl(
     if (session) controlExpiry.set(`${url} ${label}`, Date.now() + OPERATOR_CONTROL_TTL_MS);
     return { token: fresh.token, minted: true };
   } catch (err) {
-    console.error(`operator control token not minted: ${(err as Error).message}`);
+    console.error(`operator control token not minted: ${errorMessage(err)}`);
     return undefined;
   }
 }
@@ -203,7 +204,7 @@ export async function refreshOperatorControlToken(
     // Not in the session: the next hit tries again.
     if (previous === undefined) controlExpiry.delete(key);
     else controlExpiry.set(key, previous);
-    console.error(`operator control token not refreshed for ${session.name}: ${(err as Error).message}`);
+    console.error(`operator control token not refreshed for ${session.name}: ${errorMessage(err)}`);
     return false;
   }
 }

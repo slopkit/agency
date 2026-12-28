@@ -20,6 +20,7 @@ import {
   type JanitorLane,
 } from "../../gitlab/janitor-lane.ts";
 import {
+  docsMergeReady,
   HUMAN,
   KIT,
   STATUS,
@@ -91,14 +92,24 @@ export type CommentOutput = {
 };
 
 export type CommentImage = {
-  /** A local path the session can read, usually a Hunt run screenshot. */
+  /** A local path the session can read: a Hunt run screenshot or a recording. */
   path: string;
-  /** A short caption shown above the image. */
+  /** A short caption shown above the file. */
   caption?: string;
 };
 
-/** Render the uploaded screenshots as one Markdown section. */
-async function screenshotSection(
+/** Files that show a flow rather than one state of it. */
+const RECORDING = /\.(mp4|webm|cast)$/i;
+
+/** Heading for the uploaded files, naming only the kinds that are there. */
+function visualHeading(images: readonly CommentImage[]): string {
+  const recordings = images.filter((image) => RECORDING.test(image.path)).length;
+  if (recordings === 0) return "Screenshots";
+  return recordings === images.length ? "Recordings" : "Screenshots and recordings";
+}
+
+/** Render the uploaded screenshots and recordings as one Markdown section. */
+async function visualSection(
   ctx: ToolContext,
   images: readonly CommentImage[],
 ): Promise<string> {
@@ -114,7 +125,7 @@ async function screenshotSection(
       caption ? `**${caption}**\n\n${uploaded.markdown}` : uploaded.markdown,
     );
   }
-  return `### Screenshots\n\n${rendered.join("\n\n")}`;
+  return `### ${visualHeading(images)}\n\n${rendered.join("\n\n")}`;
 }
 
 export async function comment(
@@ -128,7 +139,7 @@ export async function comment(
   if (mrIid > 0) {
     const note = await step.do("comment", async () => {
       const body = images.length > 0
-        ? `${args.body.trim()}\n\n${await screenshotSection(ctx, images)}`
+        ? `${args.body.trim()}\n\n${await visualSection(ctx, images)}`
         : args.body;
       return ctx.forge.addChangeNote(mrIid, attachSessionFooter(body, ctx));
     });
@@ -731,9 +742,10 @@ export type MergeOutput = Record<string, string | boolean>;
  * write is lost. It is one call on an already-merged MR; a label-events round
  * trip would not close it.
  *
- * A same-turn `mr_set_status` after this still re-adds a label, because the
- * status machine does not know the MR is merged. That is commented here, not
- * locked — the nightly stall report names any record that escaped.
+ * An `mr_set_status` that starts or replays after this writes nothing, because
+ * the MR carries no status to leave. Only one that read the MR before the strip
+ * and writes after it can still re-add a label; the nightly stall report names
+ * any record that escaped.
  */
 async function clearMergedMrLabels(
   ctx: ToolContext,
@@ -784,10 +796,7 @@ export async function merge(
     ? mr.labels
     : await ctx.getCurrentLabels();
   const status = parseMrStatus(labels);
-  const docsMerge = ctx.role === "documenter" &&
-    labels.includes(KIT.docs) &&
-    (status === STATUS.deployApproved ||
-      (status === STATUS.approved && !labels.includes(KIT.preview)));
+  const docsMerge = ctx.role === "documenter" && docsMergeReady(labels);
   const specMerge = ctx.role === "guardian" &&
     labels.includes(KIT.spec) && labels.includes(KIT.protector);
   if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {

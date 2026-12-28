@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import {
   buildAgentMessage,
   decidePreflight,
   humanLabelChangeAfter,
   isBotUser,
-  agentRoleUsername,
   lastSuccessfulAgentNote,
 } from "./preflight.ts";
 import type {
@@ -13,7 +13,7 @@ import type {
 } from "../gitlab/mr-context-rows.ts";
 import { START_NOTE_MARKER } from "../gitlab/start-note.ts";
 
-describe("isBotUser / agentRoleUsername", () => {
+describe("isBotUser / agentUsernameForRole", () => {
   it("detects GitLab bot flag and username patterns", () => {
     expect(isBotUser({ bot: true, username: "alice" })).toBe(true);
     expect(isBotUser({ username: "group_158_bot_abc" })).toBe(true);
@@ -23,8 +23,8 @@ describe("isBotUser / agentRoleUsername", () => {
   });
 
   it("maps role to bot-* username", () => {
-    expect(agentRoleUsername("scaffolder")).toBe("bot-scaffolder");
-    expect(agentRoleUsername("developer")).toBe("bot-developer");
+    expect(agentUsernameForRole("scaffolder")).toBe("bot-scaffolder");
+    expect(agentUsernameForRole("developer")).toBe("bot-developer");
   });
 });
 
@@ -666,6 +666,20 @@ describe("start notes and the preflight anchor", () => {
 
   it("never anchors on a start note", () => {
     expect(lastSuccessfulAgentNote([report, startNote], "developer")?.id).toBe(
+      report.id,
+    );
+  });
+
+  it("never anchors on the relay's note that a wake was not delivered", () => {
+    // The relay posts it as the role itself, so it reads as the role's work.
+    const undelivered: MrNote = {
+      id: 5,
+      body: "Dispatch to developer failed: trigger failed name=x status=503",
+      createdAt: "2026-01-02T10:07:00Z",
+      author: "bot-developer",
+    };
+    expect(lastSuccessfulAgentNote([undelivered], "developer")).toBeNull();
+    expect(lastSuccessfulAgentNote([report, undelivered], "developer")?.id).toBe(
       report.id,
     );
   });

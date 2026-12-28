@@ -3,7 +3,7 @@ import { operatorCreateEnv } from "../runtime/operator-env.ts";
 import { roleCreateEnv } from "../runtime/role-env.ts";
 import { connectionEnv, connectionHookUrl } from "./connection-env.ts";
 import { resetMemoryRepoCache } from "./memory-repo.ts";
-import { parseStoredToken, TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
+import { TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { ForgeConnection } from "./types.ts";
 
@@ -234,9 +234,9 @@ describe("connectionEnv", () => {
       for (const [, init] of fetchFn.mock.calls) {
         expect(new Headers(init?.headers).get("authorization")).toBe("Bearer platform-admin");
       }
-      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/session#token"] ?? null))
+      expect(JSON.parse(values["bao://tenant/acme/runtime/shared/session#token"] ?? "null"))
         .toMatchObject({ token: "session-1", id: "t1" });
-      expect(parseStoredToken(values["bao://tenant/acme/runtime/shared/manage#token"] ?? null))
+      expect(JSON.parse(values["bao://tenant/acme/runtime/shared/manage#token"] ?? "null"))
         .toMatchObject({ token: "manage-2", id: "t2" });
 
       // The next handler build reads them back: the tenant's sessions stay its own.

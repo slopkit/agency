@@ -13,10 +13,10 @@ import {
   compareRoute,
   jobEnv,
   REPO_ROOT,
-  runNode,
+  runScript,
   startRouteServer,
   type LocalServer,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 type ScopeState = {
   servers: LocalServer[];
@@ -69,7 +69,8 @@ When("the pipeline scope report runs", async (ctx: Context) => {
     CI_PROJECT_DIR: REPO_ROOT,
   });
 
-  const result = await runNode("scripts/report-pipeline-scope.ts", {
+  const result = await runScript({
+    script: "scripts/report-pipeline-scope.ts",
     env,
     timeoutMs: 15_000,
     label: "report-pipeline-scope",

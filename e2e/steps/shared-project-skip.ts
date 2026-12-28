@@ -13,11 +13,11 @@ import {
   groupRoute,
   jobEnv,
   projectListingRoute,
-  runNode,
+  runScript,
   startRouteServer,
   type LocalServer,
   type Route,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 type ProjectRow = {
   id: number;
@@ -98,7 +98,8 @@ async function runJob(
     { drop: ["CI_PROJECT_ID", "CI_PROJECT_ROOT_NAMESPACE"] },
   );
 
-  const result = await runNode(script, {
+  const result = await runScript({
+    script,
     args,
     env,
     timeoutMs: 15_000,

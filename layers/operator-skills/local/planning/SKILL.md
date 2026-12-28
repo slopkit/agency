@@ -16,7 +16,10 @@ The contract for what a plan says lives in the layer skills:
    and an epic plan also carries the spec's `**Delivery shape:**` line. Prefer deepening the
    **existing** plan; do not invent unrelated scope, sibling epics/tasks, or
    new MRs. Match depth to size: tiny work earns a short plan; medium and
-   large work earns the full set of sections.
+   large work earns the full set of sections. The Outcome is one
+   sentence a person who has not read the code could repeat: "a developer can now
+   change how connection hooks are handled without reading the hosted-tenant
+   rules". The function and type names that get there belong in Approach.
 3. Do not enumerate what changes in each file. Name a module, interface, or
    file only when a dependency, a risk, or a defect requires the reader to find
    it — and never prescribe the fix.
@@ -28,15 +31,17 @@ The contract for what a plan says lives in the layer skills:
    `.slopkit/plans/epics/<spec slug>/plan.md`, from the SPEC on this branch.
 4. Write the MR's planning block with `mr_update_description`
    (`section: "plan"`), in the shape `mr-description` gives: outcome, a
-   direct link to the plan file on this branch, problem, what changes, and
-   acceptance criteria. The description is
-   rewritten for its reader; it is not a paste of the plan.
+   direct link to the plan file on this branch, problem, and what changes. The
+   reader decides from the block whether to open the plan, so it carries the
+   point and the plan carries the detail.
 5. Commit and push plan edits with `git_push_branch` (`commitMessage` +
    `paths` only; omit `branch`). Do not shell out to discover the branch.
 6. Hand off as soon as the plan and its block are written: `mr_set_status` →
    `status::ready`. The plan block and the status *are* the handoff — do not ask
    a person to confirm a written plan, and do not promise an action on their
    answer. A question on the MR blocks a merge; a handoff must not carry one.
+   Post a note only for something the plan does not say, such as a scope change
+   the scaffolder should know about.
 7. `mr_ask_human` is for a decision that changes the plan and that the plan
    cannot settle. Ordinary questions go through `mr_comment`. Neither is a step
    of the handoff, and neither waits for an answer before you set the status.

@@ -17,10 +17,10 @@ import {
   accountMembershipRoute,
   membershipPage,
   startRouteServer,
-  startServer,
+  listen,
   type LocalServer,
   type MembershipPage,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 type HostedState = {
   servers: LocalServer[];
@@ -81,7 +81,7 @@ Given(
       },
       consoleSession: session,
     });
-    const relay = await startServer(async (req: IncomingMessage, res) => {
+    const relay = await listen(async (req: IncomingMessage, res) => {
       await handler(req, res);
     });
     s.servers = [github, relay];

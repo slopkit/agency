@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AGENT_IDENTITIES } from "../src/agents/identities.ts";
 import { accessForRole } from "./ensure-agent-identities.ts";
-import { apiGet, diffAccess, setApiFetch } from "./check-agent-access.ts";
+import { apiGet, diffAccess } from "./check-agent-access.ts";
 
 const steward = accessForRole("steward");
 const developer = accessForRole("developer");
@@ -105,13 +105,13 @@ describe("declared ladder used by the check", () => {
 
 describe("which instance a request asks", () => {
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   function capture() {
     const urls: string[] = [];
-    setApiFetch((async (url: string) => {
+    vi.stubGlobal("fetch", (async (url: string) => {
       urls.push(String(url));
       return new Response("[]", { status: 200 });
     }) as unknown as typeof fetch);
@@ -145,13 +145,13 @@ describe("which instance a request asks", () => {
 
 describe("which credential a request carries", () => {
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("follows a credential set after import instead of freezing its own", async () => {
     const seen: string[] = [];
-    setApiFetch((async (_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (_url: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       seen.push(headers["PRIVATE-TOKEN"] ?? "");
       return new Response("[]", { status: 200 });

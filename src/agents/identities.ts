@@ -11,6 +11,10 @@ import {
   OPERATOR_ROLE,
   STEWARD_ROLE,
 } from "../roles.ts";
+import {
+  MACHINE_USERNAME,
+  RELAY_USERNAME,
+} from "./machine-username.ts";
 
 const avatarsDir = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -312,18 +316,13 @@ export function isAgentUsername(username: string | undefined): boolean {
 const ACCESS_TOKEN_USERNAME = /^(?:group|project)_\d+_bot_?/i;
 
 /**
- * Every machine account name the forge uses: access tokens, our own `bot-*`
- * roles, and the webhook acceptor's own `kit-relay` service account. Unanchored
- * on purpose — a name that merely contains the shape still reads as machinery
- * to a note-author test.
+ * Whether this name belongs to a machine account rather than a person.
+ *
+ * Covers every machine account name the forge uses: access tokens, our own
+ * `bot-*` roles, and the webhook acceptor's own `kit-relay` service account.
+ * Unanchored on purpose — a name that merely contains the shape still reads as
+ * machinery to a note-author test.
  */
-const MACHINE_USERNAME =
-  /(?:^|_)bot(?:_|$)|_bot_|(?:group|project)_\d+_bot_?/i;
-
-/** The relay's own GitLab user, which is not an agent identity. */
-const RELAY_USERNAME = "kit-relay";
-
-/** Whether this name belongs to a machine account rather than a person. */
 export function isMachineUsername(username: string | undefined): boolean {
   return !!username &&
     (MACHINE_USERNAME.test(username) ||

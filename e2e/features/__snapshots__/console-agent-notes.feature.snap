@@ -1,0 +1,143 @@
+// Hunt Snapshot v1
+
+exports[`A bot username outside the identity catalogue shows no role in the console › task answer`] = `
+{
+  "body": {
+    "task": {
+      "actions": [
+        "request-changes",
+        "merge",
+      ],
+      "branch": "plan/tool-surface",
+      "conversation": [
+        {
+          "agent": true,
+          "at": "2026-12-27T03:01:00Z",
+          "author": "bot-unknown",
+          "body": "a note from bot-unknown",
+          "id": 1,
+          "kind": "note",
+          "role": "",
+          "username": "bot-unknown",
+        },
+        {
+          "agent": true,
+          "at": "2026-12-27T03:02:00Z",
+          "author": "bot-debugger",
+          "body": "a note from bot-debugger",
+          "id": 2,
+          "kind": "note",
+          "role": "debugger",
+          "username": "bot-debugger",
+        },
+        {
+          "agent": true,
+          "at": "2026-12-27T03:03:00Z",
+          "author": "bot-operator",
+          "body": "a note from bot-operator",
+          "id": 3,
+          "kind": "note",
+          "role": "operator",
+          "username": "bot-operator",
+        },
+      ],
+      "counts": {
+        "agents": 3,
+        "notes": 3,
+        "system": 0,
+      },
+      "draft": false,
+      "iid": 55,
+      "kind": "task",
+      "labels": [
+        "kit::task",
+      ],
+      "projectId": 8,
+      "question": false,
+      "roundBudget": 10,
+      "rounds": 0,
+      "session": null,
+      "sourceBranch": "plan/tool-surface",
+      "state": "open",
+      "status": "status::ready-for-review",
+      "statusText": "ready-for-review",
+      "targetBranch": "main",
+      "title": "Give the operator the tool surface",
+      "tone": "review",
+      "url": "https://gitlab.example/slopkit/agency/-/merge_requests/55",
+    },
+  },
+  "status": 200,
+}
+`;
+
+exports[`A note from an agent username with capitals, digits and hyphens is marked as an agent's › task answer`] = `
+{
+  "body": {
+    "task": {
+      "actions": [
+        "request-changes",
+        "merge",
+      ],
+      "branch": "plan/tool-surface",
+      "conversation": [
+        {
+          "agent": true,
+          "at": "2026-12-27T03:01:00Z",
+          "author": "Bot-Reviewer-2",
+          "body": "a note from Bot-Reviewer-2",
+          "id": 1,
+          "kind": "note",
+          "role": "",
+          "username": "Bot-Reviewer-2",
+        },
+        {
+          "agent": true,
+          "at": "2026-12-27T03:02:00Z",
+          "author": "bot-developer",
+          "body": "a note from bot-developer",
+          "id": 2,
+          "kind": "note",
+          "role": "developer",
+          "username": "bot-developer",
+        },
+        {
+          "agent": false,
+          "at": "2026-12-27T03:03:00Z",
+          "author": "wsosnowski",
+          "body": "a note from wsosnowski",
+          "id": 3,
+          "kind": "note",
+          "role": "",
+          "username": "wsosnowski",
+        },
+      ],
+      "counts": {
+        "agents": 2,
+        "notes": 3,
+        "system": 0,
+      },
+      "draft": false,
+      "iid": 55,
+      "kind": "task",
+      "labels": [
+        "kit::task",
+      ],
+      "projectId": 8,
+      "question": false,
+      "roundBudget": 10,
+      "rounds": 0,
+      "session": null,
+      "sourceBranch": "plan/tool-surface",
+      "state": "open",
+      "status": "status::ready-for-review",
+      "statusText": "ready-for-review",
+      "targetBranch": "main",
+      "title": "Give the operator the tool surface",
+      "tone": "review",
+      "url": "https://gitlab.example/slopkit/agency/-/merge_requests/55",
+    },
+  },
+  "status": 200,
+}
+`;

@@ -24,6 +24,7 @@ import {
   isResumableStatus,
 } from "../src/runtime/session.ts";
 import type { AgentWork } from "../src/relay/types.ts";
+import { sleep as defaultSleep } from "../src/util/timeout.ts";
 
 /** Statuses a create cannot be resumed from: there is nothing left to wake. */
 const FAILED_STATUSES = new Set(["failed", "stopped", "suspended"]);
@@ -251,8 +252,7 @@ async function recoverIfCreateFails(
 ): Promise<void> {
   const { relayLog } = deps;
   const name = created.name ?? role.name;
-  const sleep = deps.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = deps.sleep ?? defaultSleep;
   const now = deps.now ?? Date.now;
   const timeoutMs = deps.createReadyTimeoutMs ?? CREATE_READY_TIMEOUT_MS;
   const intervalMs = deps.createReadyIntervalMs ?? CREATE_READY_INTERVAL_MS;

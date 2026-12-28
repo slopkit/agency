@@ -12,12 +12,12 @@ import assert from "node:assert/strict";
 import {
   jobEnv,
   rawFileRoute,
-  runNode,
+  runScript,
   startRigServer,
   startRouteServer,
   type LocalServer,
   type RigSession,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 /** The runtime's answer when a recovery prompt is refused. */
 type PromptRefusal = { status: number; body: unknown };
@@ -122,7 +122,8 @@ async function followMissingPage(ctx: Context, watchS: number): Promise<void> {
     CI_DEFAULT_BRANCH: "main",
   });
 
-  const result = await runNode("src/cli/steward-daily.ts", {
+  const result = await runScript({
+    script: "src/cli/steward-daily.ts",
     args: ["--watch-s", String(watchS)],
     env,
     timeoutMs: 15_000,

@@ -13,7 +13,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { identityForRole, type IdentityRole } from "../agents/identities.ts";
+import type { IdentityRole } from "../agents/identities.ts";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
@@ -46,20 +47,6 @@ export type MarkerTarget =
 export function markerTargetLabel(target: MarkerTarget | null): string {
   if (!target) return "none";
   return target.kind === "comment" ? `comment:${target.noteId}` : "merge_request";
-}
-
-/**
- * The account a marker is cast as: the role's own `bot-<role>` identity, the one
- * whose PAT the plan carries.
- *
- * Both the write and the read are scoped to it. GitLab awards are per user, so
- * another role's ✅ on the same comment says nothing about this role's wake —
- * and a person's 👀 or ✔️ says nothing at all. Reading the target's awards
- * without this filter would let whichever role finished first silence every
- * other role on that comment, and every role on an MR for the MR's life.
- */
-export function markerUsername(role: string): string {
-  return identityForRole(role)?.username ?? `bot-${role}`;
 }
 
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */
@@ -338,7 +325,9 @@ export async function castWakeMarker(
   const target: MarkerTarget = plan.target;
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
-  const identity = markerUsername(plan.role).toLowerCase();
+  // The role's own `bot-<role>` account, the one whose PAT the plan carries;
+  // both the read and the write are scoped to it.
+  const identity = agentUsernameForRole(plan.role).toLowerCase();
   const client: WakeMarkerClient = opts.client ?? (
     forgeKindFromEnv() === "github"
       ? forgeFromEnv(plan.projectId, { ...process.env, GITHUB_TOKEN: plan.token })

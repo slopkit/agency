@@ -1,4 +1,5 @@
 import { errorMessage } from "../errors.ts";
+import { sleep } from "../util/timeout.ts";
 import {
   applyPushSync,
   type ApplyPushForge,
@@ -17,10 +18,6 @@ import { isMirrorPath } from "./paths.ts";
  * A genuinely wrong token fails all three attempts and still surfaces.
  */
 const COLLECT_ATTEMPTS = 3;
-
-async function delay(ms: number): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 export type PushComparison = {
   paths: string[];
@@ -73,7 +70,7 @@ async function collectWithRetry(
       console.warn(
         `push sync: collecting ${sha.slice(0, 8)} failed (attempt ${attempt}/${COLLECT_ATTEMPTS}): ${why}`,
       );
-      await delay(150 * attempt);
+      await sleep(150 * attempt);
     }
   }
   throw lastError;

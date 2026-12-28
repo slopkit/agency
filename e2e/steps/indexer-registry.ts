@@ -17,11 +17,11 @@ import {
   groupRoute,
   jobEnv,
   projectListingRoute,
-  runNode,
+  runScript,
   startRouteServer,
   type LocalServer,
   type Route,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 type SeedPage = { path: string; content: string; date?: string };
 
@@ -317,7 +317,8 @@ async function runEntry(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   s.commitsBefore = remoteCommits(s);
-  const result = await runNode(script, {
+  const result = await runScript({
+    script,
     args,
     env,
     timeoutMs: 25_000,

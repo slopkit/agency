@@ -28,6 +28,7 @@ import { linksOf } from "./links.ts";
 import {
   BudgetExceededError,
   InvalidTransitionError,
+  type StatusMovedOn,
   type ToolContext,
 } from "../types.ts";
 
@@ -36,7 +37,10 @@ const ROUND_STARTING: ReadonlySet<MrStatus> = new Set(ROUND_STATUSES);
 export type SetStatusOutput = {
   from: MrStatus;
   to: MrStatus;
+  /** Empty when `movedOn` is set: nothing was written. */
   sideEffects: string[];
+  /** The MR had already left `from`, so its newer status was kept. */
+  movedOn?: StatusMovedOn & { detail: string };
   /** The merge request's page. */
   webUrl?: string;
 };
@@ -44,6 +48,65 @@ export type SetStatusOutput = {
 async function withMrUrl(ctx: ToolContext, out: SetStatusOutput): Promise<SetStatusOutput> {
   const links = ctx.mrIid > 0 ? await linksOf(ctx) : null;
   return links ? { ...out, webUrl: links.change(ctx.mrIid) } : out;
+}
+
+/** How often the MR has been given a status, or null when the forge cannot say. */
+async function timesSet(ctx: ToolContext, status: MrStatus): Promise<number | null> {
+  try {
+    const events = await ctx.getLabelEvents();
+    return events.filter((e) => e.action === "add" && e.label === status).length;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether this call's own write already landed and a peer answered it.
+ *
+ * The labels alone cannot tell "still at `from`" from "sent back to `from`": a
+ * reviewer returns ready-for-review to changes-requested in one move, and a
+ * replay would then take that verdict back. An `add` of `to` that was not there
+ * when the call began can tell. It counts `to`, not `from`: the `add` of `from`
+ * may be seconds old, and a forge that lists it late would look like a move.
+ */
+async function answeredSince(
+  ctx: ToolContext,
+  to: MrStatus,
+  before: number | null,
+): Promise<StatusMovedOn | null> {
+  if (before === null) return null;
+  const now = await timesSet(ctx, to);
+  if (now === null || now <= before) return null;
+  const current = parseMrStatus(await ctx.getCurrentLabels());
+  return current && current !== to ? { current } : null;
+}
+
+/** Write the status in one durable step and report what the MR ended up with. */
+async function writeStatus(
+  ctx: ToolContext,
+  from: MrStatus,
+  to: MrStatus,
+  step: StepRunner,
+  answered: () => Promise<StatusMovedOn | null> = () => Promise.resolve(null),
+): Promise<SetStatusOutput> {
+  const sideEffects = [...sideEffectsFor(from, to)];
+  const movedOn = await step.do("status", async () =>
+    // Flue durable steps reject undefined; return a recorded value.
+    (await answered()) ??
+      (await ctx.applyStatusChange({ from, to, sideEffects })) ?? null
+  );
+  if (!movedOn) return await withMrUrl(ctx, { from, to, sideEffects });
+  return await withMrUrl(ctx, {
+    from,
+    to,
+    sideEffects: [],
+    movedOn: {
+      ...movedOn,
+      detail:
+        `The merge request is at ${movedOn.current ?? "no status"} now, so nothing was written. ` +
+        `It moved on after this call read ${from}. Leave it there unless a person asks you for ${to}.`,
+    },
+  });
 }
 
 function describeTransitions(role: AgentRole): string {
@@ -128,13 +191,8 @@ export async function setStatus(
     }
   }
 
-  const sideEffects = [...sideEffectsFor(from, to)];
-  await step.do("status", async () => {
-    await ctx.applyStatusChange({ from, to, sideEffects });
-    // Flue durable steps reject undefined; return a recorded value.
-    return null;
-  });
-  return await withMrUrl(ctx, { from, to, sideEffects });
+  const before = await step.do("times-set", () => timesSet(ctx, to));
+  return await writeStatus(ctx, from, to, step, () => answeredSince(ctx, to, before));
 }
 
 /**
@@ -155,11 +213,5 @@ export async function setStatusAny(
     throw new Error("MR has no recognizable status::* label");
   }
   const to = data.to;
-  const sideEffects = [...sideEffectsFor(from, to)];
-  await step.do("status", async () => {
-    await ctx.applyStatusChange({ from, to, sideEffects });
-    // Flue durable steps reject undefined; return a recorded value.
-    return null;
-  });
-  return await withMrUrl(ctx, { from, to, sideEffects });
+  return await writeStatus(ctx, from, to, step);
 }

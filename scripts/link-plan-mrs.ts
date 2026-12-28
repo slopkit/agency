@@ -26,6 +26,7 @@
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
+import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitLabForge } from "../src/forge/gitlab.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
@@ -148,7 +149,7 @@ export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
       } catch (error) {
         // One flaky lookup must not cost the other forty links: record it and
         // let the summary and the exit code carry the loss.
-        lookupError = `list MRs for branch ${branch}: ${String(error)}`;
+        lookupError = `list MRs for branch ${branch}: ${errorMessage(error)}`;
         break;
       }
     }
@@ -237,7 +238,7 @@ if (import.meta.main) {
   main().then(
     (code) => process.exit(code),
     (error) => {
-      console.error(`link-plan-mrs: ${String(error)}`);
+      console.error(`link-plan-mrs: ${errorMessage(error)}`);
       process.exit(2);
     },
   );

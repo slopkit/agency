@@ -12,6 +12,7 @@
  * Secrets resolved here stay in this object, in memory. They reach a session
  * the same way the env tenant's do, as create-time forwards.
  */
+import { errorMessage } from "../errors.ts";
 import { AGENT_IDENTITIES } from "../agents/identities.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { roleRigTokenVar } from "../runtime/rig-tokens.ts";
@@ -147,7 +148,7 @@ export async function connectionEnv(opts: {
     } catch (err) {
       console.error(
         `relay: connection ${connection.id}: no runtime token for tenant ` +
-          `${connection.tenantId} on ${runtime.name}: ${(err as Error).message}`,
+          `${connection.tenantId} on ${runtime.name}: ${errorMessage(err)}`,
       );
     }
     if (runtime.triggerTokenRef) {

@@ -6,7 +6,11 @@
  * "changed the description") are the agency state machine talking, so they are
  * rendered as quiet system lines rather than as somebody's question.
  */
-import { isMachineUsername } from "../../src/agents/identities.ts";
+import {
+  AGENT_IDENTITIES,
+  isAgentUsername,
+  isMachineUsername,
+} from "../../src/agents/identities.ts";
 import { markedRole } from "../../src/forge/note-role.ts";
 import { isLiveStatus } from "../../src/runtime/session.ts";
 import { availableActions, type TaskAction } from "./actions.ts";
@@ -15,7 +19,7 @@ import type { LabelEvent } from "../../src/gitlab/mr-history.ts";
 import { countReviewTestRounds, MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { kindOf, statusLabel, statusTone, type ConsoleSessionRef } from "./inbox.ts";
 import type { TreeMr } from "./tree.ts";
-import { HUMAN } from "../../src/gitlab/labels.ts";
+import { HUMAN, isStatusLabel } from "../../src/gitlab/labels.ts";
 
 export type ConversationEntry = {
   id: number;
@@ -60,13 +64,12 @@ export type TaskView = {
 
 /** `bot-developer` → `developer`; a human username stays "". */
 export function roleFromUsername(username: string): string {
-  const match = String(username || "").match(/^bot-([a-z]+)$/);
-  return match?.[1] ?? "";
+  return AGENT_IDENTITIES.find((identity) => identity.username === username)
+    ?.role ?? "";
 }
 
-export function isAgentUsername(username: string): boolean {
-  return /^bot-[a-z]+$/.test(String(username || ""));
-}
+/** The console's agent-note test is the shared identity rule, re-exported for its callers. */
+export { isAgentUsername };
 
 export function conversationFrom(notes: ChangeNote[]): ConversationEntry[] {
   return notes.map((note) => {
@@ -123,7 +126,7 @@ export function buildTask(input: {
     question,
     session: input.session,
     conversation,
-    labels: labels.filter((label) => !label.startsWith("status::")),
+    labels: labels.filter((label) => !isStatusLabel(label)),
     actions: availableActions({
       labels,
       state: mr.state,

@@ -35,6 +35,7 @@
 import { readFile } from "node:fs/promises";
 import { Pool } from "pg";
 import { errorMessage } from "../src/errors.ts";
+import { cliFlags } from "../src/util/cli-args.ts";
 import {
   SLOPKIT_PREFIX,
   admitAccount,
@@ -105,14 +106,22 @@ async function main(argv: string[]): Promise<number> {
         return report(await store.removeRuntime(args[0] as string, args[1] as string));
       case "invite": {
         need(1);
-        const flag = args.indexOf("--runtime");
-        const runtime = flag === -1 ? undefined : args[flag + 1];
-        if (flag !== -1 && !runtime) {
+        let runtime: string | undefined;
+        let runtimeGiven = false;
+        let idRaw: string | undefined;
+        for (const { flag, value } of cliFlags(args)) {
+          if (flag === "--runtime") {
+            runtimeGiven = true;
+            runtime = value();
+          } else if (flag === "--id") {
+            idRaw = value();
+          }
+        }
+        if (runtimeGiven && !runtime) {
           console.error("tenants: --runtime needs a value, slopkit-<name>");
           return 2;
         }
-        const idFlag = args.indexOf("--id");
-        const accountId = idFlag === -1 ? NaN : Number(args[idFlag + 1]);
+        const accountId = idRaw === undefined ? NaN : Number(idRaw);
         if (!Number.isSafeInteger(accountId) || accountId <= 0) {
           console.error("tenants: invite needs --id <github-account-id> (gh api users/<login> --jq .id)");
           return 2;

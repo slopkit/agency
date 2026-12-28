@@ -3,12 +3,10 @@
  * Keep this module free of GitLab I/O so unit tests stay local; the label
  * vocabulary comes from the one catalog rather than from literals here.
  */
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
-
-export function agentUsername(role: string): string {
-  return `bot-${role}`;
-}
+import { sleep as defaultSleep } from "../util/timeout.ts";
 
 export type NoteLike = {
   /**
@@ -33,7 +31,7 @@ export function noteAfter<T extends NoteLike>(
 
 export function isAgentNote(note: NoteLike, role: string): boolean {
   if (note.system) return false;
-  return note.author?.username === agentUsername(role);
+  return note.author?.username === agentUsernameForRole(role);
 }
 
 /**
@@ -57,7 +55,7 @@ export type CommitLike = {
 };
 
 export function commitFromAgentRole(commit: CommitLike, role: string): boolean {
-  const user = agentUsername(role).toLowerCase();
+  const user = agentUsernameForRole(role).toLowerCase();
   const fields = [
     commit.author_name,
     commit.author_email,
@@ -221,8 +219,7 @@ export async function pollUntil<T>(
   probe: () => Promise<T | null | undefined>,
   opts: PollUntilOpts,
 ): Promise<T> {
-  const sleep = opts.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const maxTransientMs = opts.maxTransientMs ?? DEFAULT_MAX_TRANSIENT_MS;
   const start = now();

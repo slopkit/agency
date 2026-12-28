@@ -1,4 +1,5 @@
 import { errorMessage } from "../src/errors.ts";
+import { sleep } from "../src/util/timeout.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { Pool } from "pg";
@@ -20,7 +21,6 @@ import {
 import type { ForgeEvent } from "../src/forge/events.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
-import { verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
 import {
   isMachineActor,
@@ -43,21 +43,12 @@ import {
   type SecretStore,
 } from "../src/tenants/secrets.ts";
 import {
-  admitAccount,
   hostedAdminProblems,
   hostedAppFromEnv,
-  hostedRuntimesFromEnv,
-  hostedTenantId,
-  deliveryAccount,
-  refreshTenantName,
   isHosted,
-  slopkitRegistration,
-  SLOPKIT_PREFIX,
-  type HostedApp,
 } from "../src/tenants/hosted.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
 import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
-import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
@@ -112,13 +103,13 @@ import {
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
-import {
-  createConnectionHandlers,
-  readWebhookBody,
-  type GitHubDelivery,
-} from "./connection-handlers.ts";
-import { ackOnce, sendBody, sendText } from "./reply.ts";
+import { createConnectionHandlers } from "./connection-handlers.ts";
+import { sendBody } from "./reply.ts";
+import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
+import { createHostedAccountHandler } from "./routes/hosted-account.ts";
+import { createHostedAppHandler } from "./routes/hosted-app.ts";
+import { createHostedClosedHandler } from "./routes/hosted-closed.ts";
 import { createEventsHandler } from "./routes/events.ts";
 import { createHealthHandler } from "./routes/health.ts";
 import { createOperatorHandler } from "./routes/operator.ts";
@@ -1045,7 +1036,7 @@ async function settledLabels(
   fallback: string[],
 ): Promise<string[]> {
   const wait = ctx.labelSettleMs ?? 0;
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  if (wait > 0) await sleep(wait);
   try {
     const read = ctx.readMr
       ? await ctx.readMr({ projectId: ctx.projectId, mrIid, token: ctx.apiToken })
@@ -1938,191 +1929,21 @@ export function createRelayRouter(
     ...(opts.now ? { now: opts.now } : {}),
     ...(opts.tokensFor ? { tokensFor: opts.tokensFor } : {}),
   };
-  // One seam for the hosted entry and the connection group, so a connection
+  // One seam for the hosted App and the connection group, so a connection
   // reached by either path shares its handler cache and token provider.
   const connections = createConnectionHandlers(connectionDeps);
-  const { unavailable, accepted, deliver } = connections;
 
-  /**
-   * An installation event: keep the account's tenant when it is invited, or
-   * its waitlist row when it is not.
-   */
-  const serveInstallation = async (
-    res: ServerResponse,
-    store: TenantStore,
-    app: HostedApp,
-    event: string,
-    payload: GitHubDelivery,
-  ) => {
-    const account = deliveryAccount({ installation: payload.installation });
-    if (!account) {
-      sendBody(res, 400, "installation names no account");
-      return;
-    }
-    const login = account.login;
-    let tenantId: string;
-    try {
-      tenantId = hostedTenantId(account);
-    } catch {
-      console.log(`relay: hosted installation by ${JSON.stringify(login)} ignored (login fits no tenant id)`);
-      accepted(res, "account cannot be a tenant");
-      return;
-    }
-    const action = String(payload.action ?? "");
-    if (event === "installation" && action === "deleted") {
-      const removed = await store.removeTenant(tenantId);
-      await store.removeWaitlist(account.id);
-      // A reinstall is admitted again, but never back onto a SlopKit runtime.
-      const invite = await store.invitedAccount(account.id);
-      if (invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
-      registry.invalidate();
-      console.log(`relay: hosted ${login} uninstalled${removed ? `, tenant ${tenantId} removed` : ""}`);
-      ackOnce(res);
-      return;
-    }
-    // Invites are kept by account id: a login renamed and registered again by
-    // another account is not the invited account.
-    // An account approved from the waitlist has a tenant and no invite: it
-    // stays admitted.
-    const invite = await store.invitedAccount(account.id);
-    const admitted = !!invite || (await store.list()).some((t) => t.id === tenantId);
-    if (!admitted) {
-      const installationId = Number(payload.installation?.id);
-      if (Number.isSafeInteger(installationId) && installationId > 0) {
-        await store.putWaitlist({ login, installationId, accountId: account.id });
-      }
-      console.log(`relay: hosted ${login} is not invited; waitlisted`);
-      accepted(res, "waitlisted");
-      return;
-    }
-    if (event === "installation" && action === "suspend") {
-      await store.setSuspended(tenantId, true);
-    } else {
-      const choice = invite?.runtime ?? null;
-      const offered = hostedRuntimesFromEnv(env);
-      const entry = choice ? offered.find((r) => `${SLOPKIT_PREFIX}${r.name}` === choice) : undefined;
-      if (choice && !entry) console.log(`relay: hosted ${login} invite names runtime ${choice}, which is not offered; admitted without one`);
-      await admitAccount(store, app, account, entry ? slopkitRegistration(entry) : null);
-      // An invite's runtime is used once, by the admission that creates the tenant.
-      if (choice && invite) await store.invite({ accountId: account.id, login: invite.login, runtime: null });
-    }
-    registry.invalidate();
-    console.log(`relay: hosted ${login} ${event}.${action} -> tenant ${tenantId}`);
-    ackOnce(res);
-  };
-
-  /** `POST /hooks/github/app`: every delivery of the hosted App. */
-  const serveApp = async (req: IncomingMessage, res: ServerResponse, search: string) => {
-    if (req.method !== "POST") {
-      sendBody(res, 404, "not found");
-      return;
-    }
-    const app = hostedAppFromEnv(env);
-    if ("missing" in app) {
-      unavailable(res, "app", new Error(`hosted App not configured: ${app.missing.join(", ")} unset`));
-      return;
-    }
-    if (!store) {
-      unavailable(res, "app", new Error("hosted relay has no database"));
-      return;
-    }
-    const raw = await readWebhookBody(req, res);
-    if (raw === null) return;
-    let secret: string | null;
-    try {
-      secret = await secrets.get(app.webhookSecretRef);
-    } catch (error) {
-      unavailable(res, "app", error);
-      return;
-    }
-    if (
-      !secret ||
-      !verifyGitHubSignature(secret, raw, String(req.headers["x-hub-signature-256"] ?? ""))
-    ) {
-      sendText(res, 401, "unauthorized");
-      return;
-    }
-    let payload: GitHubDelivery;
-    try {
-      payload = JSON.parse(raw) as GitHubDelivery;
-    } catch {
-      sendBody(res, 400, "body is not JSON");
-      return;
-    }
-    const event = String(req.headers["x-github-event"] ?? "");
-    try {
-      if (event === "installation" || event === "installation_repositories") {
-        return await serveInstallation(res, store, app, event, payload);
-      }
-      // Only installation events carry the account; any other delivery names
-      // the repository (or organization) it is about, which belongs to the
-      // account that installed the App.
-      const account = deliveryAccount(payload);
-      if (!account) {
-        ackOnce(res);
-        return;
-      }
-      let tenantId: string;
-      try {
-        tenantId = hostedTenantId(account);
-      } catch {
-        accepted(res, "no tenant");
-        return;
-      }
-      // A tenant still keyed by its login (`gh-<login>`) is found by nothing
-      // here: `scripts/migrate-hosted-tenants.ts` moves it, before deploy.
-      let tenant = (await registry.tenants()).find((t) => t.id === tenantId);
-      if (tenant && (await refreshTenantName(store, tenant, account))) registry.invalidate();
-      if (!tenant && (await store.invitedAccount(account.id))) {
-        // Invited after it installed, and the invite could not admit it then.
-        await admitAccount(store, app, account);
-        registry.invalidate();
-        tenant = (await registry.tenants()).find((t) => t.id === tenantId);
-      }
-      if (!tenant) {
-        accepted(res, "no tenant");
-        return;
-      }
-      if (tenant.suspended) {
-        accepted(res, "tenant suspended");
-        return;
-      }
-      const connection = tenant.connections.find((c) => c.forge === "github");
-      if (!connection) {
-        accepted(res, "tenant has no GitHub connection");
-        return;
-      }
-      return await deliver(req, res, connection, payload, raw, search);
-    } catch (error) {
-      unavailable(res, "app", error);
-    }
-  };
-
-  /** The hosted relay's own entry: the App, its closed paths and account routes. */
-  const hostedEntry: RouteHandler = async (req, res, url) => {
-    if (!hosted) return false;
-    if (url.pathname === "/hooks/github/app") {
-      await serveApp(req, res, url.search);
-      return true;
-    }
-    if (hostedClosed(url.pathname)) {
-      sendBody(res, 404, "not found");
-      return true;
-    }
-    if (hostedAdmin && url.pathname.startsWith("/api/hosted/")) {
-      if (await hostedAdmin(req, res, url)) return true;
-    }
-    return false;
-  };
-
-  const routes: RouteHandler[] = [
-    hostedEntry,
-    createConnectionsHandler({ ...connectionDeps, handlers: connections }),
-    async (req, res) => {
-      await main(req, res);
-      return true;
-    },
-  ];
+  const routes: RouteHandler[] = [];
+  if (hosted) {
+    routes.push(createHostedAppHandler({ env, store, secrets, registry, handlers: connections }));
+    routes.push(createHostedClosedHandler());
+    if (hostedAdmin) routes.push(createHostedAccountHandler(hostedAdmin));
+  }
+  routes.push(createConnectionsHandler({ ...connectionDeps, handlers: connections }));
+  routes.push(async (req, res) => {
+    await main(req, res);
+    return true;
+  });
 
   return async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
@@ -2130,19 +1951,6 @@ export function createRelayRouter(
       if (await route(req, res, url)) return;
     }
   };
-}
-
-/**
- * Routes a hosted relay does not serve: the env tenant's hooks (it has none),
- * and the dashboard, event log, re-drive and operator routes, which read or
- * act across every tenant. The console's own pages stay: they act with the
- * signed-in person's forge token.
- */
-function hostedClosed(path: string): boolean {
-  const clean = path.replace(/\/+$/, "") || "/";
-  return clean === "/hooks/gitlab" || clean === "/hooks/github" ||
-    clean === "/debug" || clean === "/api/state" || clean === "/api/events" ||
-    clean === REDRIVE_PATH || clean.startsWith("/api/operator");
 }
 
 /**
@@ -2189,11 +1997,20 @@ if (import.meta.main) {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);
       if (!res.headersSent) {
-        res.writeHead(500, { "Content-Type": "text/plain" });
+        sendBody(res, 500, "", { "Content-Type": "text/plain" });
+        return;
       }
       res.end();
     });
   }).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);
+  });
+  process.once("SIGTERM", () => {
+    const wakes = abandonWaitingWakes();
+    if (wakes) console.log(`relay: stopping with ${wakes} wake(s) waiting for another try`);
+    // Time for those wakes' failure notes, then the signal does what it does
+    // without a handler: it ends a local relay, and a container's first process
+    // ignores it, so work in flight keeps the pod's grace period.
+    setTimeout(() => process.kill(process.pid, "SIGTERM"), wakes ? 15_000 : 0);
   });
 }

@@ -33,6 +33,7 @@
 import { roleRuntimeClient } from "../runtime/role-runtime.ts";
 import { stewardConversationId } from "../agent-ci/conversation-id.ts";
 import { errorMessage } from "../errors.ts";
+import { sleep as defaultSleep } from "../util/timeout.ts";
 import {
   agencyStewardSessionName,
   agencyStewardSessionPrefix,
@@ -42,10 +43,9 @@ import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
   DispatchUnconfirmedError,
   dispatchDailySession,
-  dispatchExitCode,
   dispatchLine,
   replaceDailySession,
-  reportDispatchError,
+  runDailyEntrypoint,
   type DailySessionClient,
   type DailySessionDispatch,
   type DailySessionDispatchInputs,
@@ -237,9 +237,7 @@ export async function watchStewardRun(
 ): Promise<WatchOutcome> {
   const windowS = opts.windowS ?? WATCH_WINDOW_S;
   const log = opts.log ?? console.log;
-  const sleep = opts.sleep ??
-    ((ms: number) =>
-      new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = opts.sleep ?? defaultSleep;
   const polls = Math.max(1, Math.ceil(windowS / WATCH_POLL_S));
   // The name the dispatch created or prompted, derived from the day it used.
   const name = agencyStewardSessionName(opts.date);
@@ -474,8 +472,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((err) => {
-    reportDispatchError(err);
-    process.exit(dispatchExitCode(err));
-  });
+  void runDailyEntrypoint(main);
 }

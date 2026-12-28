@@ -162,6 +162,33 @@ export function reportDispatchError(
   logError(error);
 }
 
+/**
+ * The CLI half shared by the daily lanes: print the lane's summary line when
+ * it has one, or report a failed dispatch and exit with its code. The exit
+ * override exists for tests; production exits the process.
+ */
+export function runDailyEntrypoint(
+  main: () => Promise<string | void>,
+  opts: {
+    log?: (line: string) => void;
+    logError?: (line: unknown) => void;
+    exit?: (code: number) => void;
+  } = {},
+): Promise<void> {
+  const log = opts.log ?? ((line: string) => console.log(line));
+  const logError = opts.logError ?? ((line: unknown) => console.error(line));
+  const exit = opts.exit ?? ((code: number) => process.exit(code));
+  return main().then(
+    (line) => {
+      if (line !== undefined) log(line);
+    },
+    (error) => {
+      reportDispatchError(error, logError);
+      exit(dispatchExitCode(error));
+    },
+  );
+}
+
 export type DailySessionDispatch = {
   client: DailySessionClient;
   /** Retry-log prefix that names the caller, e.g. `guardian-daily`. */

@@ -11,11 +11,11 @@ import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
 import {
   jobEnv,
-  runNode,
+  runScript,
   startRigServer,
   type LocalServer,
   type RigSession,
-} from "../support/harness.ts";
+} from "../support.ts";
 
 type IndexerState = {
   servers: LocalServer[];
@@ -82,7 +82,8 @@ When(
       },
     );
 
-    const result = await runNode("src/cli/indexer-daily.ts", {
+    const result = await runScript({
+      script: "src/cli/indexer-daily.ts",
       env,
       timeoutMs: 15_000,
       label: "indexer-daily",

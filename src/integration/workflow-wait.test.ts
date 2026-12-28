@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import {
   commitFromAgentRole,
   HUMAN_QUESTION_LABEL,
@@ -6,7 +7,6 @@ import {
   isAgentNote,
   isAgentReportNote,
   isSplitChildMr,
-  agentUsername,
   labelsIncludeAny,
   missingNamespaceMessage,
   noteAfter,
@@ -16,10 +16,10 @@ import {
   PollFinding,
 } from "./workflow-wait.ts";
 
-describe("agentUsername", () => {
+describe("agentUsernameForRole", () => {
   it("maps a role to the bot-* identity", () => {
-    expect(agentUsername("scaffolder")).toBe("bot-scaffolder");
-    expect(agentUsername("developer")).toBe("bot-developer");
+    expect(agentUsernameForRole("scaffolder")).toBe("bot-scaffolder");
+    expect(agentUsernameForRole("developer")).toBe("bot-developer");
   });
 });
 

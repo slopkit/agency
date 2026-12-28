@@ -68,24 +68,31 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | --- | --- | --- |
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
+| Which forge an environment names (`KIT_FORGE`) | `src/forge/from-env.ts` — `forgeKindFromEnv`, `forgeFromEnv`, `forgeTokenFromEnv` | Review |
 | GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
+| Whether a `kit::docs` MR is in the documenter's merge window | `src/gitlab/labels.ts` — `docsMergeReady` | Review |
 | What counts as a `bot-*` identity | `src/agents/identities.ts` — `isAgentUsername` | Review |
+| What counts as a machine account rather than a person | `src/agents/machine-username.ts` — `MACHINE_USERNAME`, `MACHINE_USERNAME_SOURCE`, `RELAY_USERNAME` | Review |
+| The forge username a role acts as | `src/agents/role-username.ts` — `agentUsernameForRole` | Review |
 | Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
 | Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
 | Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| A file-system error that means "the file is not there" | `src/util/fs.ts` — `isMissingFile` | Review |
 | The test for "this module is the process entrypoint" | the runtime's `import.meta.main` | Review |
 | The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | The run a daily lane reads off its CI job | `src/runtime/daily-session.ts` — `ciRunFromEnv` | Review |
+| A daily lane's CLI entrypoint and failure exit | `src/runtime/daily-session.ts` — `runDailyEntrypoint` | Review |
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
+| Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |

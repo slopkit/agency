@@ -203,6 +203,29 @@ The nightly `stalled-merges` report reads the same sentence back through
 `isDispatchFailureNote` (head and role, not the runtime's detail) and refuses to
 count it as work by the role it names.
 
+#### While the runtime is away
+
+A runtime rollout answers `503` for one to two minutes: the runtime drains and asks the sender to
+deliver again. `relay/runtime-wait.ts` does that. An answer that means the runtime never took the
+wake (`503`, `521`-`523`, or no server to connect to) is sent again up to five times over 3:20 to
+6:40, the waits the daily lanes use, and the note goes out only when the last try fails too; it says
+how often the relay tried.
+
+- `500`, `502`, `504`, `520` and `524` keep the short budget of three tries in 25 seconds. The
+  runtime may have taken the wake before the answer was lost, so every further try risks running the
+  role twice.
+- A conversation role (steward, operator, indexer) waits on its session lookup only. Its prompt is
+  answered when the whole turn ends, so a prompt that an outage cuts off is never sent again.
+- The forge read that names the clone waits like the preflight read does, up to ten minutes.
+- The tries are counted per wake, so an outage interrupted by other errors does not start the waits
+  anew.
+- The waits live in the relay's memory. When the relay is told to stop, it ends the waits for the
+  runtime and for the clone read, starts no new one, and posts the failure note of every such wake
+  that owes one. A wake still in its preflight read is not covered.
+- **Known gap:** a wake is not checked again before a late try. A merge request merged or closed
+  during the outage can still get one session for it; the role finds the merge request closed and
+  stops.
+
 #### The silent-wake detector
 
 The relay's `RuntimeApi` speaks Rig sessions only (`getByName` / `list` /
@@ -288,9 +311,9 @@ shape it:
 - **No agent owns it.** `replaceBlock` touches only its own block, and a docs
   MR's whole-body write carries the owned blocks through, so a plan write, an
   execution write and a documentation write all leave the index alone.
-- **Push sync reads the same table.** `applyPushSync` strips every owned block
-  before comparing the plan mirror and re-appends them when it writes, so a
-  relay-written line is not a body change and a plan-file push cannot drop it.
+- **Push sync leaves descriptions alone.** `applyPushSync` mirrors a plan file's
+  title to its MR and nothing else. The file is in the diff and linked from the
+  planning block, so its text is not copied into the description.
 
 The writer is the relay's shared identity (`GITLAB_TOKEN`), not a role PAT: the
 line already names the role, and a per-role token would make the index depend on

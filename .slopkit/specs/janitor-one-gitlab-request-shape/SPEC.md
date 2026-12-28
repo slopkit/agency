@@ -120,9 +120,9 @@ Observe the shape where it lives, and the helpers where their seam already is.
 - The client's existing tests that pin two joined pages keep asserting the same
   rows and the same page count through the moved walk. They are the contract that
   says the extraction changed no address.
-- The helpers keep the seam they have — three expose `setApiFetch`, the rest take
-  an injected `fetch` — and keep asserting the path they call. No helper gains a
-  second seam.
+- The helpers keep the seam they have — the shared fetch default, stubbed via
+  `vi.stubGlobal("fetch", …)`, or an injected `fetch` where a helper takes one —
+  and keep asserting the path they call. No helper gains a second seam.
 - One case per helper family sets two different credentials and asserts the
   header that reached the stub, so a helper with its own precedence fails instead
   of quietly agreeing with itself.

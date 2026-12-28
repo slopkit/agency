@@ -18,6 +18,7 @@
  */
 
 import { errorMessage } from "../errors.ts";
+import { sleep as defaultSleep } from "../util/timeout.ts";
 
 /**
  * Answers that mean "the edge answered, badly" — the request may work again.
@@ -88,6 +89,37 @@ export function isRetryableDispatchError(error: unknown): boolean {
   return status !== null && RETRYABLE.has(status);
 }
 
+/**
+ * Answers that say the request never reached a runtime that could take it: a
+ * runtime draining for a restart (`503`), or an edge that found no origin to
+ * connect to. `502`, `504`, `520` and `524` are left out: the origin may have
+ * been reached and done the work before the answer was lost.
+ */
+const UNREACHABLE = new Set([503, 521, 522, 523]);
+
+/** `fetch` failures from before a connection existed, so nothing was sent. */
+const NEVER_CONNECTED = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
+/**
+ * True when a request can be sent again without doing its work twice, because
+ * the runtime was not there to take it. A `fetch` that found no server carries
+ * no status, only the network code of its cause; a connection that broke later
+ * is not on that list, because the runtime may have read the request.
+ */
+export function isRuntimeUnreachable(error: unknown): boolean {
+  const status = dispatchErrorStatus(error);
+  if (status !== null) return UNREACHABLE.has(status);
+  const cause = (error as { cause?: { code?: unknown } } | null)?.cause;
+  return typeof cause?.code === "string" && NEVER_CONNECTED.has(cause.code);
+}
+
 export type DispatchRetryOpts = {
   /**
    * Total calls, not retries: `6` is one call plus five retries. Defaults to
@@ -99,14 +131,12 @@ export type DispatchRetryOpts = {
   /** Injected so a test can pin the jitter; production uses `Math.random`. */
   random?: () => number;
   log?: (line: string) => void;
+  /** Which errors earn another call. Defaults to `isRetryableDispatchError`. */
+  retryable?: (error: unknown) => boolean;
 };
 
 /** Calls one dispatch makes before it gives up: derived from the series. */
 export const DISPATCH_ATTEMPTS = DELAY_BOUNDS_MS.length + 1;
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** The wait before retry `attempt`, jittered inside that step's upper half. */
 export function dispatchDelayMs(
@@ -134,20 +164,21 @@ export async function withDispatchRetry<T>(
   const sleep = opts.sleep ?? defaultSleep;
   const random = opts.random ?? Math.random;
   const log = opts.log ?? ((line: string) => console.log(line));
+  const retryable = opts.retryable ?? isRetryableDispatchError;
   for (let attempt = 1;; attempt++) {
     try {
       return await run();
     } catch (error) {
       const status = dispatchErrorStatus(error);
       if (
-        !isRetryableDispatchError(error) || attempt >= attempts ||
+        !retryable(error) || attempt >= attempts ||
         attempt > DELAY_BOUNDS_MS.length
       ) {
         throw error;
       }
       const delay = dispatchDelayMs(attempt, random);
       log(
-        `${label}: attempt ${attempt}/${attempts} failed status=${status}; retrying in ${
+        `${label}: attempt ${attempt}/${attempts} failed status=${status ?? "none"}; retrying in ${
           Math.round(delay / 1000)
         }s`,
       );

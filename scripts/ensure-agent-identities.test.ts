@@ -6,7 +6,6 @@ import {
   ensureUser,
   getGroupVar,
   pickToken,
-  setApiFetch,
 } from "./ensure-agent-identities.ts";
 
 describe("accessForRole", () => {
@@ -64,13 +63,13 @@ describe("ensurePat fails closed", () => {
   } as unknown as AgentIdentity;
 
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("aims at the pipeline instance when CI_API_V4_URL and GITLAB_HOST disagree", async () => {
     const urls: string[] = [];
-    setApiFetch((async (url: string) => {
+    vi.stubGlobal("fetch", (async (url: string) => {
       urls.push(String(url));
       return new Response("{}", { status: 404 });
     }) as unknown as typeof fetch);
@@ -85,7 +84,7 @@ describe("ensurePat fails closed", () => {
 
   it("refuses to mint a PAT when the variable is absent and --rotate is off", async () => {
     const posts: string[] = [];
-    setApiFetch((async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") posts.push(String(url));
       // A token that cannot read group variables: the variable reads as absent.
       return new Response("{}", { status: 404 });
@@ -100,7 +99,7 @@ describe("ensurePat fails closed", () => {
 
   it("names the group-variable 403 instead of minting when the read is forbidden", async () => {
     const posts: string[] = [];
-    setApiFetch((async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") posts.push(String(url));
       return new Response("{}", { status: 403 });
     }) as unknown as typeof fetch);
@@ -113,7 +112,7 @@ describe("ensurePat fails closed", () => {
 
   it("mints the PAT for an identity this run just created", async () => {
     const calls: string[] = [];
-    setApiFetch((async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (url: string, init?: RequestInit) => {
       const path = String(url).replace(/^.*\/api\/v4/, "");
       calls.push(`${init?.method ?? "GET"} ${path}`);
       if (init?.method === "GET") return new Response("{}", { status: 404 });
@@ -141,7 +140,7 @@ describe("ensurePat fails closed", () => {
 
 describe("ensureUser renames an existing legacy identity", () => {
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
@@ -159,7 +158,7 @@ describe("ensureUser renames an existing legacy identity", () => {
   it("renames kit-scaffolder in place instead of creating a second account", async () => {
     const calls: string[] = [];
     const puts: Array<Record<string, unknown>> = [];
-    setApiFetch((async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (url: string, init?: RequestInit) => {
       const path = String(url).replace(/^.*\/api\/v4/, "");
       calls.push(`${init?.method ?? "GET"} ${path}`);
       if (path === "/users?username=bot-scaffolder") {
@@ -203,13 +202,13 @@ describe("ensureUser renames an existing legacy identity", () => {
 
 describe("the credential the bootstrap carries", () => {
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("resolves its admin override per request, not once at import", async () => {
     const seen: string[] = [];
-    setApiFetch((async (_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (_url: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       seen.push(headers["PRIVATE-TOKEN"] ?? "");
       return new Response("{}", { status: 404 });

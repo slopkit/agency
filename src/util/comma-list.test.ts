@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commaListIncludes } from "./comma-list.ts";
+import { commaListIncludes, projectListIncludes } from "./comma-list.ts";
 
 describe("commaListIncludes", () => {
   it("matches a trimmed entry and ignores empty entries", () => {
@@ -12,5 +12,15 @@ describe("commaListIncludes", () => {
     expect(commaListIncludes("*", "anything", { wildcard: true })).toBe(true);
     expect(commaListIncludes("*,a", "b", { wildcard: true })).toBe(true);
     expect(commaListIncludes("*", "anything")).toBe(false);
+  });
+});
+
+describe("projectListIncludes", () => {
+  it("trims the project path and refuses an empty one", () => {
+    expect(projectListIncludes("group/project", " group/project ")).toBe(true);
+    expect(projectListIncludes("*,group/project", "group/other", { wildcard: true }))
+      .toBe(true);
+    expect(projectListIncludes("group/project", "  ")).toBe(false);
+    expect(projectListIncludes("group/project", undefined)).toBe(false);
   });
 });

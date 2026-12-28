@@ -1,4 +1,5 @@
 import { errorMessage } from "../errors.ts";
+import { sleep as defaultSleep } from "../util/timeout.ts";
 /**
  * Retry helpers for GitLab HTTP calls and network blips.
  * Keep this module free of I/O so unit tests stay local.
@@ -82,9 +83,6 @@ export type RetryOptions = {
   now?: () => number;
   onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
 };
-
-const defaultSleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export async function withRetry<T>(
   fn: () => Promise<T>,

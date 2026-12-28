@@ -13,6 +13,7 @@
  * `scripts/rig-child-tokens.ts` mints the tokens and writes their bags; see
  * `docs/rig-child-tokens.md`.
  */
+import { forgeKindFromEnv } from "../forge/from-env.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { parseAgencySessionName } from "./session.ts";
 
@@ -59,7 +60,7 @@ export function roleAgentName(role: string): string {
 export function roleBagSecretNames(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  return env.KIT_FORGE?.trim().toLowerCase() === "github"
+  return forgeKindFromEnv(env) === "github"
     ? ["GITLAB_TOKEN", "GITHUB_TOKEN"]
     : ["GITLAB_TOKEN"];
 }

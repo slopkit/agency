@@ -26,6 +26,7 @@ import {
 } from "./dispatch.ts";
 import { MISSING_RUNTIME } from "./env-deps.ts";
 import { bodyOr413 } from "./http-body.ts";
+import { sendJson } from "./reply.ts";
 
 /** The only fields a re-drive request may carry; anything else is refused. */
 const REDRIVE_FIELDS = new Set(["projectId", "mrIid", "role"]);
@@ -95,13 +96,8 @@ export async function serveRedriveRequest(
   res: ServerResponse,
   opts: RedriveRequestDeps,
 ): Promise<void> {
-  const answer = (status: number, body: unknown) => {
-    res.writeHead(status, { "Content-Type": "application/json" }).end(
-      JSON.stringify(body),
-    );
-  };
   const refuse = (status: number, reason: string) =>
-    answer(status, { outcome: "refused", reason });
+    sendJson(res, status, { outcome: "refused", reason });
   const log = (line: string) => console.log(`relay: redrive ${line}`);
 
   const raw = await bodyOr413(req, res, true);
@@ -212,7 +208,7 @@ export async function serveRedriveRequest(
       `skipped project=${projectId} mr=!${mrIid} role=${role} ` +
         `state=${session.status} session=${sessionName}`,
     );
-    answer(200, {
+    sendJson(res, 200, {
       outcome: "skipped",
       reason: `session ${session.status}`,
       session: sessionName,
@@ -335,7 +331,7 @@ export async function serveRedriveRequest(
   // ack: the relay's failure note names the role and the reason on the merge
   // request, and the next night escalates that clock — which is the outcome a
   // second night on it wants anyway.
-  answer(200, { outcome: "sent", session: sessionName });
+  sendJson(res, 200, { outcome: "sent", session: sessionName });
   log(
     `accepted project=${projectId} mr=!${mrIid} role=${role} ` +
       `session=${sessionName}`,

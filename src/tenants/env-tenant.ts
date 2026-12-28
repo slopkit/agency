@@ -8,20 +8,16 @@
  * the same variables until a database or an OpenBao entry says otherwise.
  */
 import { AGENT_IDENTITIES, type IdentityRole } from "../agents/identities.ts";
+import {
+  MACHINE_USERNAME_SOURCE,
+  RELAY_USERNAME,
+} from "../agents/machine-username.ts";
 import { gitlabApiUrl, gitlabBaseUrl } from "../gitlab/env.ts";
 import { secretStoreFromEnv } from "./secrets.ts";
 import { tokenProvider, type TokenProvider } from "./tokens.ts";
 import type { ForgeConnection, ForgeIdentity, Tenant } from "./types.ts";
 
 export const ENV_TENANT_ID = "default";
-
-/**
- * GitLab's generated access-token users (`group_<n>_bot_<name>`,
- * `project_<n>_bot_<name>`) and other `_bot_` machine names; the same rule
- * `isMachineUsername` applies today.
- */
-const GITLAB_MACHINE_PATTERN =
-  "(?:^|_)bot(?:_|$)|_bot_|(?:group|project)_\\d+_bot_?";
 
 export function envForgeConnection(
   env: NodeJS.ProcessEnv = process.env,
@@ -47,8 +43,8 @@ export function envForgeConnection(
     identityMode: "machine-users",
     roles,
     service: { tokenRef: "env://GITLAB_GROUP_ACCESS_TOKEN" },
-    machineUsernames: ["kit-relay"],
-    machinePattern: GITLAB_MACHINE_PATTERN,
+    machineUsernames: [RELAY_USERNAME],
+    machinePattern: MACHINE_USERNAME_SOURCE,
     webhookSecretRef: `env://${webhookVar}`,
   };
 }

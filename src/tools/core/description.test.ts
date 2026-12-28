@@ -3,7 +3,6 @@ import type { ToolStep } from "@flue/runtime";
 import { KIT } from "../../gitlab/labels.ts";
 import type { ToolContext } from "../types.ts";
 import {
-  bodyWithoutOwnedBlocks,
   carryOwnedBlocks,
   mergeSessionLine,
   replaceBlock,
@@ -39,9 +38,9 @@ const EXECUTION = [
   "",
   "One timestamp before the loop.",
   "",
-  "## Proof",
+  "## Not covered by tests",
   "",
-  "- `node --test scripts/assert-steward-page.test.ts` passed.",
+  "- A page written by another run was not tried.",
 ].join("\n");
 
 function ctx(
@@ -203,25 +202,6 @@ describe("mergeSessionLine", () => {
   });
 });
 
-describe("bodyWithoutOwnedBlocks", () => {
-  it("returns the authored body when the description carries every block", () => {
-    const described = [
-      "Plan body.",
-      "",
-      `<!-- kit:plan -->\n\n${PLAN}\n\n<!-- /kit:plan -->`,
-      "",
-      `<!-- kit:execution -->\n\n${EXECUTION}\n\n<!-- /kit:execution -->`,
-      "",
-      withSessionBlock([SESSION_LINE]),
-    ].join("\n");
-    expect(bodyWithoutOwnedBlocks(described)).toBe("Plan body.");
-  });
-
-  it("is the description itself when it owns nothing", () => {
-    expect(bodyWithoutOwnedBlocks("Plain body.")).toBe("Plain body.");
-  });
-});
-
 describe("carryOwnedBlocks", () => {
   it("keeps the blocks a whole-document write would erase", () => {
     const described = [
@@ -287,19 +267,7 @@ describe("a marker quoted in prose", () => {
   it("keeps a quoted pair of markers out of the strip", () => {
     const body =
       "The plan block opens with `<!-- kit:plan -->` and closes with `<!-- /kit:plan -->`.";
-    expect(bodyWithoutOwnedBlocks(body)).toBe(body);
     expect(carryOwnedBlocks("New body.", body)).toBe("New body.");
-  });
-
-  it("reports the authored body when a real block sits beside a quotation", () => {
-    const described = [
-      "Authored body.",
-      "",
-      `<!-- kit:execution -->\n\n${PROSE}\n\n<!-- /kit:execution -->`,
-      "",
-      withSessionBlock([SESSION_LINE]),
-    ].join("\n");
-    expect(bodyWithoutOwnedBlocks(described)).toBe("Authored body.");
   });
 
   it("does not splice the prose when a block is written beside it", () => {
@@ -395,19 +363,6 @@ describe("a marker inside a fenced code span", () => {
     expect(rewritten.match(/## Acceptance criteria/g)).toHaveLength(1);
   });
 
-  it("reports the authored body when only a fence holds the opener", () => {
-    const described = [
-      "Authored body.",
-      "",
-      "```markdown",
-      "<!-- kit:plan -->",
-      "```",
-      "",
-      "and that is all the reader needs.",
-    ].join("\n");
-    expect(bodyWithoutOwnedBlocks(described)).toBe(described);
-  });
-
   it("does not read a fenced sessions pair as the index", () => {
     const described = [
       "Prose shows the format:",
@@ -489,8 +444,15 @@ describe("updateDescription", () => {
         { section: "plan", markdown: "**Outcome:** x\n\n## Problem\n\nBody." },
         stepStub,
       ),
-    ).rejects.toThrow(/missing ## What changes, ## Acceptance criteria/);
+    ).rejects.toThrow(/missing ## What changes$/);
     expect(updateMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("takes a plan block that leaves the criteria to the linked plan", async () => {
+    const { context, updateMergeRequest } = ctx("");
+    const markdown = "Plan: [plan.md](https://x)\n\n## Problem\n\nx\n\n## What changes\n\n- y";
+    await updateDescription(context, { section: "plan", markdown }, stepStub);
+    expect(written(updateMergeRequest)).toContain(markdown);
   });
 
   it("requires the docs sections on a docs MR", async () => {

@@ -1,4 +1,4 @@
-import { commaListIncludes } from "../util/comma-list.ts";
+import { projectListIncludes } from "../util/comma-list.ts";
 
 /**
  * The Mob forwards a session of an opted-in project carries.
@@ -35,9 +35,7 @@ export function feedbackEnabledFor(
   projectPath: string | undefined,
   projects: string | undefined,
 ): boolean {
-  const path = (projectPath ?? "").trim();
-  if (!path) return false;
-  return commaListIncludes(projects, path, { wildcard: true });
+  return projectListIncludes(projects, projectPath, { wildcard: true });
 }
 
 /** Whether this session carries a Mob key, i.e. its project opted in. */

@@ -37,9 +37,11 @@
  * what the winner stored. A store without versions (tests, one replica)
  * keeps the in-process guard only.
  */
+import { errorMessage } from "../errors.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { mintRigToken } from "../runtime/rig-mint.ts";
 import { roleAgentName } from "../runtime/rig-tokens.ts";
+import { sleep } from "../util/timeout.ts";
 import { isSecretConflict, type SecretStore } from "./secrets.ts";
 import type { RuntimeRegistration } from "./types.ts";
 
@@ -115,26 +117,6 @@ function parseRecord(raw: string | null): StoredRecord {
   return { token: raw.trim() };
 }
 
-/** What OpenBao holds at a token path: JSON, or a bare token from before. */
-export function parseStoredToken(raw: string | null): StoredToken | null {
-  if (!raw) return null;
-  if (raw.trim().startsWith("{")) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<StoredToken>;
-      if (typeof parsed.token === "string" && parsed.token) {
-        return {
-          token: parsed.token,
-          ...(typeof parsed.id === "string" ? { id: parsed.id } : {}),
-          ...(typeof parsed.expiresAt === "number" ? { expiresAt: parsed.expiresAt } : {}),
-        };
-      }
-    } catch {
-      // A bare token that happens to start with a brace: read it as one.
-    }
-  }
-  return { token: raw.trim() };
-}
-
 /** One mint at a time per path: two first webhooks must not mint twice. */
 const pending = new Map<string, Promise<string>>();
 
@@ -189,7 +171,7 @@ async function renewInProcess(
   } catch (err) {
     // A renewal that fails keeps the current token while it is valid.
     if (isValid(existing, clock.now())) {
-      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      console.error(`relay: ${ref} not renewed: ${errorMessage(err)}`);
       return existing.token!;
     }
     throw err;
@@ -243,7 +225,7 @@ async function renewSingleWriter(
     delete back.claim;
     if (back.token) await put(ref, JSON.stringify(back), { cas: version + 1 }).catch(() => {});
     if (isValid(existing, clock.now())) {
-      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      console.error(`relay: ${ref} not renewed: ${errorMessage(err)}`);
       return existing.token!;
     }
     throw err;
@@ -278,7 +260,7 @@ export async function tenantRuntimeTokens(opts: {
   const { tenantId, runtime, secrets } = opts;
   const clock: Clock = {
     now: opts.now ?? Date.now,
-    sleep: opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    sleep: opts.sleep ?? sleep,
   };
   const label = tenantRuntimeLabel(tenantId);
   const refs = tenantRuntimeRefs(tenantId, runtime.name);
