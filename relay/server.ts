@@ -1,31 +1,18 @@
 import { errorMessage } from "../src/errors.ts";
-import { sleep } from "../src/util/timeout.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { Pool } from "pg";
-import { resolveDispatchRoles } from "../src/dispatch/resolve-roles.ts";
 import {
   createOperatorIdentity,
   type OperatorActor,
 } from "../src/relay/operator-identity.ts";
-import {
-  roleFromLabels,
-} from "../src/agents/identities.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import { buildSplitModeMessage } from "../src/relay/split-message.ts";
-import { stateWakeMessage } from "../src/relay/docs-step-message.ts";
-import {
-  touchesKitOrStatus,
-  type TriggerVars,
-} from "../src/relay/gitlab-payload.ts";
+import type { TriggerVars } from "../src/relay/gitlab-payload.ts";
 import type { ForgeEvent } from "../src/forge/events.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
-import {
-  isMachineActor,
-  roleOfAccount,
-} from "../src/tenants/identities.ts";
 import type { TokenProvider } from "../src/tenants/tokens.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { createDailyRunClaims } from "../src/scheduler/claims.ts";
@@ -50,7 +37,7 @@ import { dispatchJanitorSweep } from "../src/relay/janitor-sweep.ts";
 import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
 import type { DailySessionClient } from "../src/runtime/daily-session.ts";
 import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
-import { HUMAN, KIT, type MrStatus, STATUS, parseMrStatus } from "../src/gitlab/labels.ts";
+import { KIT } from "../src/gitlab/labels.ts";
 import { clearLiveWorkLabelsAfterMerge } from "../src/gitlab/merged-labels.ts";
 import {
   gitlabApiUrlForBase,
@@ -99,6 +86,7 @@ import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
 import {
   createDispatchClosure,
+  logChangeEntry,
   missingRuntime,
 } from "./agent-dispatch/shared.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
@@ -1003,113 +991,6 @@ export function createRelayHandler(
   };
 }
 
-/** GitHub's per-label deliveries; GitLab sends one update with every label. */
-function isPerLabelDelivery(hostKind: string): boolean {
-  return hostKind === "pull_request.labeled" ||
-    hostKind === "pull_request.unlabeled";
-}
-
-/**
- * The change's labels once the deliveries of one write have landed. The
- * payload's own list is the fallback: a failed read still wakes on what the
- * delivery said.
- */
-async function settledLabels(
-  ctx: {
-    projectId: string;
-    apiToken: string;
-    env: NodeJS.ProcessEnv;
-    labelSettleMs?: number;
-    readMr?: RelayDeps["readMr"];
-  },
-  mrIid: number,
-  fallback: string[],
-): Promise<string[]> {
-  const wait = ctx.labelSettleMs ?? 0;
-  if (wait > 0) await sleep(wait);
-  try {
-    const read = ctx.readMr
-      ? await ctx.readMr({ projectId: ctx.projectId, mrIid, token: ctx.apiToken })
-      : await defaultReadMr({
-        projectId: ctx.projectId,
-        mrIid,
-        token: ctx.apiToken,
-        env: ctx.env,
-      });
-    return read?.labels ?? fallback;
-  } catch (error) {
-    console.error(
-      `relay: label read failed project=${ctx.projectId} mr=!${mrIid}: ${errorMessage(error)}`,
-    );
-    return fallback;
-  }
-}
-
-/**
- * A human opened an MR that already carries a `kit::*` kind.
- *
- * "Open a task and the planner picks it up" was false: human-opened MRs were
- * deliberately silent, so the opener had to add and remove a label to kick the
- * lane. A human who files work under a kit:: kind has said what they want, so
- * the state role wakes — the same role a label flip would have chosen.
- *
- * When the MR carries no `status::*` label the relay adds `status::draft` and
- * stops: that write arrives as a label-update webhook, which dispatches once.
- * Dispatching here as well would prompt the same session twice.
- */
-async function dispatchHumanOpenedMr(
-  ctx: { apiToken: string; dispatchDeps: DispatchDeps | null; env?: NodeJS.ProcessEnv },
-  args: {
-    projectId: string;
-    mrIid: number;
-    mrId: number;
-    labels: string[];
-    actor: string | undefined;
-    run: (work: AgentWork) => Promise<unknown>;
-  },
-): Promise<AgentHandleResult> {
-  const kind = args.labels.find(
-    (label) =>
-      label === KIT.spec ||
-      label === KIT.epic ||
-      label === KIT.task ||
-      label === KIT.docs,
-  );
-  if (!kind) return null;
-  if (!ctx.dispatchDeps) return missingRuntime();
-  const status = parseMrStatus(args.labels);
-  if (!status) {
-    if (!ctx.apiToken) return null;
-    const next = [...args.labels, STATUS.draft];
-    await forgeForProject(args.projectId, ctx.apiToken, ctx.env).updateChange(
-      args.mrIid,
-      { labels: next },
-    );
-    console.log(
-      `relay: mr open by ${args.actor ?? "?"} added ${STATUS.draft} ` +
-        `project=${args.projectId} mr=!${args.mrIid}`,
-    );
-    return { dispatched: 0 };
-  }
-  const role = roleFromLabels(args.labels);
-  if (!role) return { dispatched: 0 };
-  await args.run({
-    projectId: args.projectId,
-    mrIid: args.mrIid,
-    mrId: args.mrId,
-    role,
-    mode: "agent",
-    message:
-      `MR !${args.mrIid} opened by ${args.actor ?? "a human"} with ${kind} and ${status}`,
-    reason: "mr_opened",
-  });
-  console.log(
-    `relay: mr open by human project=${args.projectId} mr=!${args.mrIid} ` +
-      `role=${role}`,
-  );
-  return { dispatched: 1 };
-}
-
 /**
  * Clear every live-work label from an MR whose merge this event announced:
  * `status::*` and an open `human::question`.
@@ -1213,7 +1094,11 @@ async function handleAgentWebhook(
     subscriptionLine: ctx.subscriptionLine,
   });
 
-  if (event.kind === "note" || event.kind === "ci") {
+  if (
+    event.kind === "note" || event.kind === "ci" ||
+    (event.kind === "change" &&
+      (event.action === "open" || event.action === "update"))
+  ) {
     return await dispatchAgentEvent(event, ctx);
   }
 
@@ -1223,10 +1108,7 @@ async function handleAgentWebhook(
     const mrId = change.id;
     let labels = change.labels;
 
-    console.log(
-      `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
-        `labels=${labels.join(",") || "(none)"}`,
-    );
+    logChangeEntry(ctx, action, mrIid, labels);
 
     if (action === "reopen") {
       await ctx.markColdStart(ctx.projectId, mrIid);
@@ -1372,158 +1254,11 @@ async function handleAgentWebhook(
       return { dispatched: n };
     }
 
-    if (action === "open") {
-      // A bot-* agent opens an MR already labelled, so no label-update event
-      // follows and the lane role would never wake. Dispatch those.
-      // The guardian is `bot-guardian`, so kit::protector self-advance flows
-      // through this same path — no separate branch.
-      const actor = event.actor?.username;
-      // On GitHub a pull request opened with labels also sends a `labeled`
-      // delivery per label, in either order with this one. Both go through
-      // the label-wake gate, so whichever comes first wakes the role.
-      if (
-        ctx.connection.forge === "github" && ctx.labelWakes &&
-        parseMrStatus(labels) &&
-        !ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, labels)
-      ) {
-        console.log(
-          `relay: mr open coalesced project=${ctx.projectId} mr=!${mrIid} ` +
-            `labels=${labels.join(",")}`,
-        );
-        return { dispatched: 0 };
-      }
-      // The role the opener acts for, if it is one of ours.
-      const actingRole = roleOfAccount(ctx.connection, actor);
-      if (!actingRole) {
-        return await dispatchHumanOpenedMr(ctx, {
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          labels,
-          actor,
-          run,
-        });
-      }
-      if (!ctx.dispatchDeps) return missingRuntime();
-      // The opener already acted; without this a scaffolder-opened draft spec
-      // would dispatch the scaffolder onto its own new MR.
-      const roles = resolveDispatchRoles({ labels })
-        .filter((role) => role !== actingRole);
-      console.log(
-        `relay: mr open project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"} (actor=${actor})`,
-      );
-      if (roles.length === 0) return { dispatched: 0 };
-      let n = 0;
-      for (const role of roles) {
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role,
-          mode: "agent",
-          message: `MR !${mrIid} opened by ${actor}`,
-          reason: "mr_opened",
-        });
-        n += 1;
-      }
-      return { dispatched: n };
-    }
-
-    if (action === "update") {
-      const delta = event.labelDelta;
-      const mrState = change.state;
-      const answered = delta.removed.includes(HUMAN.question) &&
-        mrState !== "merged" && mrState !== "closed";
-      const actor = event.actor?.username;
-      // The relay clears `human::question` itself when a person replies, so the
-      // label-update event it causes must not wake the role a second time: the
-      // note path already dispatched it. A person removing the label by hand is
-      // a wake of its own — that is how "go ahead" is said without a note.
-      const selfCleared = answered &&
-        isMachineActor(ctx.connection, { username: actor });
-      if (
-        !touchesKitOrStatus(delta) && (!answered || selfCleared)
-      ) {
-        console.log(
-          `relay: mr update ignored (no kit/status/human question change) ` +
-            `project=${ctx.projectId} mr=!${mrIid}`,
-        );
-        return null;
-      }
-      if (!ctx.dispatchDeps) return missingRuntime();
-      // GitHub sends one delivery per label. Read the state they settle on and
-      // wake once for it; GitLab's one update already carries the whole set.
-      if (isPerLabelDelivery(event.hostKind) && ctx.labelWakes) {
-        const settled = await settledLabels(ctx, mrIid, labels);
-        if (!ctx.labelWakes.admit(`${ctx.projectId}:${mrIid}`, settled)) {
-          console.log(
-            `relay: mr label update coalesced project=${ctx.projectId} mr=!${mrIid} ` +
-              `labels=${settled.join(",") || "(none)"}`,
-          );
-          return { dispatched: 0 };
-        }
-        labels = settled;
-      }
-      // `in-progress` and `testing` are the working states a role writes as
-      // its turn starts (the developer and the janitor; the tester). Waking on
-      // one hands the role that wrote it a second prompt while it works. A
-      // person who sets one still wakes the role.
-      const status = parseMrStatus(labels);
-      if (
-        !answered &&
-        status !== null && OWN_WORKING_STATES.has(status) &&
-        isMachineActor(ctx.connection, { username: actor })
-      ) {
-        console.log(
-          `relay: mr label update is the role's own ${status} project=${ctx.projectId} ` +
-            `mr=!${mrIid} (actor=${actor})`,
-        );
-        return { dispatched: 0 };
-      }
-      const roles = resolveDispatchRoles({ labels });
-      console.log(
-        `relay: mr label update project=${ctx.projectId} mr=!${mrIid} ` +
-          `roles=${roles.join(",") || "(none)"} answered=${answered}`,
-      );
-      if (roles.length === 0) return { dispatched: 0 };
-      let n = 0;
-      const stateRole = roleFromLabels(labels);
-      for (const role of roles) {
-        const tailored = role === stateRole
-          ? stateWakeMessage(role, labels, mrIid)
-          : null;
-        await run({
-          projectId: ctx.projectId,
-          mrIid,
-          mrId,
-          role,
-          mode: "agent",
-          message: tailored ??
-            (answered
-              ? `MR !${mrIid} human::question cleared — a human answered. Read their reply and continue.`
-              : `MR !${mrIid} kit/status labels updated`),
-          reason: answered ? "human_question_answered" : "label_update",
-        });
-        n += 1;
-      }
-      return { dispatched: n };
-    }
-
     return null;
   }
 
   return null;
 }
-
-/**
- * States a role sets on its own MR as its turn starts. A machine account
- * writing one is that role at work, never a reason to wake anyone.
- */
-const OWN_WORKING_STATES: ReadonlySet<MrStatus> = new Set([
-  STATUS.inProgress,
-  STATUS.testing,
-]);
 
 type RelayHandler = ReturnType<typeof createRelayHandler>;
 

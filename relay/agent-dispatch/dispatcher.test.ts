@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type {
+  ChangeEvent,
   CiEvent,
   EventChange,
   ForgeEvent,
@@ -139,6 +140,29 @@ function noteEvent(overrides: Partial<NoteEvent> = {}): NoteEvent {
     actor: { username: "alice" },
     note: { id: 10, body: "@agency developer please look", system: false },
     change: noteChange(),
+    ...overrides,
+  };
+}
+
+function changeEvent(
+  action: string,
+  overrides: Partial<ChangeEvent> = {},
+): ChangeEvent {
+  return {
+    kind: "change",
+    hostKind: "merge_request",
+    repo: { id: "42", path: "group/project", defaultBranch: "main" },
+    actor: { username: "alice" },
+    action,
+    change: {
+      number: 12,
+      id: 7712,
+      title: "Fix the thing",
+      state: "open",
+      labels: ["kit::task", "status::draft"],
+      url: "https://gitlab.example/group/project/-/merge_requests/12",
+    },
+    labelDelta: { added: [], removed: [] },
     ...overrides,
   };
 }
@@ -927,6 +951,777 @@ describe("agent webhook dispatcher — note handler", () => {
       const result = await dispatchAgentEvent(issueEvent(), input);
       expect(result).toBeNull();
     });
+  });
+});
+
+function spyLogs() {
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  return {
+    lines: () => log.mock.calls.map((call) => String(call[0])),
+    errors: () => error.mock.calls.map((call) => String(call[0])),
+    restore: () => {
+      log.mockRestore();
+      error.mockRestore();
+    },
+  };
+}
+
+describe("agent webhook dispatcher — open handler", () => {
+  it("wakes every role except the acting one for a bot opener", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, dispatch, dispatched } = makeInput({
+        connection: PER_ROLE_CONNECTION,
+      });
+      const result = await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "agency-reviewer[bot]" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready"],
+            url: "https://gitlab.example/group/project/-/merge_requests/12",
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatched[0]).toMatchObject({
+        role: "developer",
+        reason: "mr_opened",
+        mode: "agent",
+        message: "MR !12 opened by agency-reviewer[bot]",
+      });
+      expect(logs.lines()).toContain(
+        "relay: mr open project=42 mr=!12 roles=developer (actor=agency-reviewer[bot])",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("wakes nobody when the bot opener acts for the state role", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, dispatch } = makeInput({
+        connection: PER_ROLE_CONNECTION,
+      });
+      const result = await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "agency-reviewer[bot]" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready-for-review"],
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0 });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr open project=42 mr=!12 roles=(none) (actor=agency-reviewer[bot])",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("writes status::draft for a human opener on a statusless kit change and stops", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, dispatch, writeMrLabels } = makeInput();
+      const result = await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task"],
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0 });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(writeMrLabels).toHaveBeenCalledWith({
+        projectId: "42",
+        mrIid: 12,
+        labels: ["kit::task", "status::draft"],
+        token: "token",
+      });
+      expect(logs.lines()).toContain(
+        "relay: mr open by alice added status::draft project=42 mr=!12",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("wakes the state role for a human opener on a change with a status", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, dispatch, dispatched, writeMrLabels } = makeInput();
+      const result = await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::draft"],
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatched[0]).toMatchObject({
+        role: "planner",
+        reason: "mr_opened",
+        message:
+          "MR !12 opened by alice with kit::task and status::draft",
+      });
+      expect(writeMrLabels).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr open by human project=42 mr=!12 role=planner",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("returns null without writing for a human opener with no token on a statusless kit change", async () => {
+    const { input, dispatch, writeMrLabels } = makeInput({ apiToken: "" });
+    const result = await dispatchAgentEvent(
+      changeEvent("open", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task"],
+        },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("dispatches nobody when a human opener's labels resolve no state role", async () => {
+    const { input, dispatch, writeMrLabels } = makeInput();
+    const result = await dispatchAgentEvent(
+      changeEvent("open", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task", "status::blocked"],
+        },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0 });
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("returns null for a human opener with no kit kind", async () => {
+    const { input, dispatch, writeMrLabels } = makeInput();
+    const result = await dispatchAgentEvent(
+      changeEvent("open", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["status::draft"],
+        },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("returns missingRuntime before writing for a human opener with a kit kind", async () => {
+    const { input, dispatch, writeMrLabels } = makeInput({
+      dispatchDeps: null,
+    });
+    const result = await dispatchAgentEvent(
+      changeEvent("open", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task"],
+        },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(writeMrLabels).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("returns missingRuntime for a bot opener after the GitHub coalesce check", async () => {
+    const { input, dispatch } = makeInput({ dispatchDeps: null });
+    const result = await dispatchAgentEvent(
+      changeEvent("open", {
+        actor: { username: "agency-reviewer[bot]" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task", "status::ready"],
+        },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("coalesces a GitHub open before the bot/human split and the runtime check", async () => {
+    const logs = spyLogs();
+    try {
+      const gate = createLabelWakeGate({ windowMs: 60_000 });
+      const labels = ["kit::task", "status::ready"];
+      expect(gate.admit("42:12", labels)).toBe(true);
+      const { input, dispatch } = makeInput({
+        connection: GITHUB_CONNECTION,
+        labelWakes: gate,
+        dispatchDeps: null,
+      });
+      const result = await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels,
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0 });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr open coalesced project=42 mr=!12 labels=kit::task,status::ready",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("logs the change-entry line once before any side effect", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      order.push(`log:${String(args[0])}`);
+    });
+    try {
+      const writeMrLabels = vi.fn(async () => {
+        order.push("write");
+      });
+      const { input, dispatch } = makeInput({ writeMrLabels });
+      await dispatchAgentEvent(
+        changeEvent("open", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task"],
+          },
+        }),
+        input,
+      );
+      const entry =
+        "log:relay: mr project=42 mr=!12 action=open labels=kit::task";
+      expect(order.filter((line) => line === entry)).toHaveLength(1);
+      expect(order[0]).toBe(entry);
+      expect(order.indexOf("write")).toBeGreaterThan(0);
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+});
+
+describe("agent webhook dispatcher — update handler", () => {
+  it("returns null before the runtime check when no kit, status or question changed", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, readMr, dispatch } = makeInput({ dispatchDeps: null });
+      const result = await dispatchAgentEvent(
+        changeEvent("update", {
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready"],
+          },
+          labelDelta: { added: ["bug"], removed: [] },
+        }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(readMr).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr update ignored (no kit/status/human question change) project=42 mr=!12",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("returns null for a machine actor clearing its own human::question with no kit or status change", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, dispatch } = makeInput();
+      const result = await dispatchAgentEvent(
+        changeEvent("update", {
+          actor: { username: "agency[bot]" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready"],
+          },
+          labelDelta: { added: [], removed: ["human::question"] },
+        }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr update ignored (no kit/status/human question change) project=42 mr=!12",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("skips an own working state for a machine actor only", async () => {
+    const logs = spyLogs();
+    try {
+      const labelSet = ["kit::task", "status::in-progress"];
+      const machine = makeInput();
+      const skipped = await dispatchAgentEvent(
+        changeEvent("update", {
+          actor: { username: "agency[bot]" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: labelSet,
+          },
+          labelDelta: { added: ["status::in-progress"], removed: [] },
+        }),
+        machine.input,
+      );
+      expect(skipped).toEqual({ dispatched: 0 });
+      expect(machine.dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr label update is the role's own status::in-progress project=42 mr=!12 (actor=agency[bot])",
+      );
+
+      const person = makeInput();
+      const woken = await dispatchAgentEvent(
+        changeEvent("update", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: labelSet,
+          },
+          labelDelta: { added: ["status::in-progress"], removed: [] },
+        }),
+        person.input,
+      );
+      expect(woken).toEqual({ dispatched: 1 });
+      expect(person.dispatched[0]).toMatchObject({
+        role: "developer",
+        reason: "label_update",
+        message: "MR !12 kit/status labels updated",
+      });
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("wakes the state role with the answered-question message", async () => {
+    const { input, dispatch, dispatched } = makeInput();
+    const result = await dispatchAgentEvent(
+      changeEvent("update", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task", "status::ready"],
+        },
+        labelDelta: { added: [], removed: ["human::question"] },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatched[0]).toMatchObject({
+      role: "developer",
+      reason: "human_question_answered",
+      message:
+        "MR !12 human::question cleared — a human answered. Read their reply and continue.",
+    });
+  });
+
+  it("tailors the wake message to the state for the state role", async () => {
+    const labels = ["kit::task", "status::testing-done"];
+    const { input, dispatched } = makeInput();
+    const result = await dispatchAgentEvent(
+      changeEvent("update", {
+        actor: { username: "alice" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels,
+        },
+        labelDelta: { added: ["status::testing-done"], removed: ["status::testing"] },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched[0]).toMatchObject({
+      role: "documenter",
+      reason: "label_update",
+    });
+    expect(dispatched[0]?.message).toContain(
+      "MR !12 is tested (`status::testing-done`)",
+    );
+    expect(dispatched[0]?.message).toContain("persona-documenter");
+  });
+
+  it("shares one label-wake gate across two GitHub label-update deliveries", async () => {
+    const gate = createLabelWakeGate({ windowMs: 60_000 });
+    const settled = ["kit::task", "status::ready-for-review"];
+    const { input, dispatch, dispatched } = makeInput({
+      connection: GITHUB_CONNECTION,
+      labelWakes: gate,
+      readMr: vi.fn(async () => ({
+        id: 7712,
+        labels: settled,
+        state: "open",
+      })),
+    });
+    const event = changeEvent("update", {
+      hostKind: "pull_request.labeled",
+      actor: { username: "alice" },
+      change: {
+        number: 12,
+        id: 7712,
+        title: "Fix the thing",
+        state: "open",
+        labels: settled,
+      },
+      labelDelta: { added: ["status::ready-for-review"], removed: [] },
+    });
+    expect(await dispatchAgentEvent(event, input)).toEqual({ dispatched: 1 });
+    expect(await dispatchAgentEvent(event, input)).toEqual({ dispatched: 0 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(dispatched[0]?.role).toBe("reviewer");
+  });
+
+  it("shares one gate between a GitHub open and its label update", async () => {
+    const logs = spyLogs();
+    try {
+      const gate = createLabelWakeGate({ windowMs: 60_000 });
+      const labels = ["kit::task", "status::ready"];
+      const { input, dispatch, dispatched } = makeInput({
+        connection: GITHUB_CONNECTION,
+        labelWakes: gate,
+        readMr: vi.fn(async () => ({
+          id: 7712,
+          labels,
+          state: "open",
+        })),
+      });
+      expect(
+        await dispatchAgentEvent(
+          changeEvent("open", {
+            actor: { username: "alice" },
+            change: {
+              number: 12,
+              id: 7712,
+              title: "Fix the thing",
+              state: "open",
+              labels,
+            },
+          }),
+          input,
+        ),
+      ).toEqual({ dispatched: 1 });
+      expect(
+        await dispatchAgentEvent(
+          changeEvent("update", {
+            hostKind: "pull_request.labeled",
+            actor: { username: "alice" },
+            change: {
+              number: 12,
+              id: 7712,
+              title: "Fix the thing",
+              state: "open",
+              labels,
+            },
+            labelDelta: { added: ["status::ready"], removed: [] },
+          }),
+          input,
+        ),
+      ).toEqual({ dispatched: 0 });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(dispatched[0]?.role).toBe("developer");
+      expect(logs.lines()).toContain(
+        "relay: mr label update coalesced project=42 mr=!12 labels=kit::task,status::ready",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("refuses a GitHub label update after a note adopted the same lane state", async () => {
+    const gate = createLabelWakeGate({ windowMs: 60_000 });
+    const { input, dispatch, dispatched } = makeInput({
+      connection: GITHUB_CONNECTION,
+      labelWakes: gate,
+      readMr: vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::task", "status::ready"],
+        state: "open",
+      })),
+    });
+    expect(
+      await dispatchAgentEvent(
+        noteEvent({
+          change: noteChange({ labels: ["kit::task"] }),
+          note: { id: 10, body: "@agency developer build this", system: false },
+        }),
+        input,
+      ),
+    ).toEqual({ dispatched: 1 });
+    expect(dispatched[0]?.role).toBe("developer");
+    expect(
+      await dispatchAgentEvent(
+        changeEvent("update", {
+          hostKind: "pull_request.labeled",
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready"],
+          },
+          labelDelta: { added: ["status::ready"], removed: [] },
+        }),
+        input,
+      ),
+    ).toEqual({ dispatched: 0 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to payload labels when the settled-label read fails", async () => {
+    const logs = spyLogs();
+    try {
+      const gate = createLabelWakeGate({ windowMs: 60_000 });
+      const { input, dispatch } = makeInput({
+        connection: GITHUB_CONNECTION,
+        labelWakes: gate,
+        readMr: vi.fn(async () => {
+          throw new Error("read failed");
+        }),
+      });
+      const result = await dispatchAgentEvent(
+        changeEvent("update", {
+          hostKind: "pull_request.labeled",
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready-for-review"],
+          },
+          labelDelta: { added: ["status::ready-for-review"], removed: [] },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatch).toHaveBeenCalledTimes(1);
+      expect(logs.errors()).toContain(
+        "relay: label read failed project=42 mr=!12: read failed",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("returns missingRuntime after the ignored-check and before the settled-label read", async () => {
+    const gate = { admit: vi.fn(() => true) };
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "status::ready"],
+      state: "open",
+    }));
+    const { input, dispatch } = makeInput({
+      dispatchDeps: null,
+      labelWakes: gate,
+      readMr,
+    });
+    const result = await dispatchAgentEvent(
+      changeEvent("update", {
+        hostKind: "pull_request.labeled",
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task", "status::ready"],
+        },
+        labelDelta: { added: ["status::ready"], removed: [] },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(readMr).not.toHaveBeenCalled();
+    expect(gate.admit).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("coalesces after the runtime check and before the own-working-state skip", async () => {
+    const logs = spyLogs();
+    try {
+      const labels = ["kit::task", "status::in-progress"];
+      const gate = createLabelWakeGate({ windowMs: 60_000 });
+      expect(gate.admit("42:12", labels)).toBe(true);
+      const { input, dispatch } = makeInput({
+        connection: GITHUB_CONNECTION,
+        labelWakes: gate,
+        readMr: vi.fn(async () => ({
+          id: 7712,
+          labels,
+          state: "open",
+        })),
+      });
+      const result = await dispatchAgentEvent(
+        changeEvent("update", {
+          hostKind: "pull_request.labeled",
+          actor: { username: "agency[bot]" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels,
+          },
+          labelDelta: { added: ["status::in-progress"], removed: [] },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0 });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(logs.lines()).toContain(
+        "relay: mr label update coalesced project=42 mr=!12 labels=kit::task,status::in-progress",
+      );
+      expect(
+        logs.lines().some((line) => line.includes("is the role's own")),
+      ).toBe(false);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("logs the change-entry line once before any side effect", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      order.push(`log:${String(args[0])}`);
+    });
+    try {
+      const dispatch = vi.fn(async (work: AgentWork) => {
+        order.push(`dispatch:${work.role}`);
+      });
+      const { input } = makeInput({ dispatch });
+      await dispatchAgentEvent(
+        changeEvent("update", {
+          actor: { username: "alice" },
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task", "status::ready"],
+          },
+          labelDelta: { added: ["status::ready"], removed: [] },
+        }),
+        input,
+      );
+      const entry =
+        "log:relay: mr project=42 mr=!12 action=update labels=kit::task,status::ready";
+      expect(order.filter((line) => line === entry)).toHaveLength(1);
+      expect(order[0]).toBe(entry);
+      expect(order).toContain("dispatch:developer");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("returns null with no side effect for a change action it does not handle", async () => {
+    const { input, readMr, dispatch } = makeInput();
+    const result = await dispatchAgentEvent(
+      changeEvent("merge", {
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "merged",
+          labels: ["kit::task"],
+        },
+        labelDelta: { added: [], removed: [] },
+      }),
+      input,
+    );
+    expect(result).toBeNull();
+    expect(readMr).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
   });
 });
 

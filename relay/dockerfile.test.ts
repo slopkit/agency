@@ -91,6 +91,8 @@ describe("relay/Dockerfile copies what the server imports", () => {
         "agent-dispatch/dispatcher.ts",
         "agent-dispatch/ci.ts",
         "agent-dispatch/note.ts",
+        "agent-dispatch/open.ts",
+        "agent-dispatch/update.ts",
         "agent-dispatch/shared.ts",
         "agent-dispatch/types.ts",
       ]
