@@ -13,7 +13,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { identityForRole, type IdentityRole } from "../agents/identities.ts";
+import type { IdentityRole } from "../agents/identities.ts";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import { errorMessage } from "../errors.ts";
 import {
   createGitLabClient,
@@ -59,7 +60,7 @@ export function markerTargetLabel(target: MarkerTarget | null): string {
  * other role on that comment, and every role on an MR for the MR's life.
  */
 export function markerUsername(role: string): string {
-  return identityForRole(role)?.username ?? `bot-${role}`;
+  return agentUsernameForRole(role);
 }
 
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */

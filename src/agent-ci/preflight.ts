@@ -1,4 +1,5 @@
 import { isMachineUsername, roleFromLabels } from "../agents/identities.ts";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import {
   isHumanLabel,
   isKitLabel,
@@ -117,7 +118,7 @@ export type PreflightDecision =
 const MR_NOTES_PROMPT_MAX = 50;
 
 export function agentRoleUsername(role: string): string {
-  return `bot-${role}`;
+  return agentUsernameForRole(role);
 }
 
 export function isBotUser(

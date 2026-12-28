@@ -49,6 +49,7 @@ import {
 } from "../memory/repo.ts";
 import { memoryRead } from "../memory/store.ts";
 import { utcDay } from "../util/day.ts";
+import { isMissingFile } from "../util/fs.ts";
 import { runProcess } from "../util/process.ts";
 
 /**
@@ -101,11 +102,6 @@ function previousCommit(meta: string): string | null {
   return metaCommit(meta);
 }
 
-function isMissing(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error &&
-    (error as { code?: string }).code === "ENOENT";
-}
-
 async function readOptional(
   read: typeof memoryRead,
   repo: MemoryRepo,
@@ -114,7 +110,7 @@ async function readOptional(
   try {
     return await read(repo, { scope: "shared", role: "indexer", path });
   } catch (error) {
-    if (isMissing(error)) return "";
+    if (isMissingFile(error)) return "";
     throw error;
   }
 }

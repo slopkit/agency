@@ -283,6 +283,7 @@ in
   # into the operator kit", which walks the real import graph.
   files.".opencode/kit/agent-ci/conversation-id.ts".source = ../../src/agent-ci/conversation-id.ts;
   files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
+  files.".opencode/kit/agents/machine-username.ts".source = ../../src/agents/machine-username.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
   files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
   files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
@@ -347,6 +348,7 @@ in
   files.".opencode/kit/tools/types.ts".source = ../../src/tools/types.ts;
   files.".opencode/kit/util/comma-list.ts".source = ../../src/util/comma-list.ts;
   files.".opencode/kit/util/day.ts".source = ../../src/util/day.ts;
+  files.".opencode/kit/util/fs.ts".source = ../../src/util/fs.ts;
   files.".opencode/kit/util/process.ts".source = ../../src/util/process.ts;
 
   # `pg` backs the transcripts body and needs a store *tree*, so it goes
