@@ -41,3 +41,20 @@ export function createDispatchClosure(input: DispatchClosureInput): RunWork {
 export function missingRuntime(): AgentHandleResult {
   return { dispatched: 0, error: MISSING_RUNTIME };
 }
+
+/**
+ * The change delivery's entry line, printed once per delivery before any
+ * action runs. It lives here while open, update and the remaining actions
+ * share it, so no action prints it twice.
+ */
+export function logChangeEntry(
+  ctx: { projectId: string },
+  action: string,
+  mrIid: number,
+  labels: readonly string[],
+): void {
+  console.log(
+    `relay: mr project=${ctx.projectId} mr=!${mrIid} action=${action} ` +
+      `labels=${labels.join(",") || "(none)"}`,
+  );
+}

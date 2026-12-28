@@ -92,6 +92,35 @@ export type NoteDispatchSlice = {
   openIssueLane?: OpenIssueLaneFn;
 };
 
+/**
+ * The open event's slice: the identity mapping (connection), the label writer
+ * for the draft state, the label-wake gate and the handler's environment.
+ */
+export type OpenDispatchSlice = {
+  connection: ForgeConnection;
+  projectId: string;
+  apiToken: string;
+  dispatchDeps: DispatchDeps | null;
+  env?: NodeJS.ProcessEnv;
+  writeMrLabels?: WriteMrLabelsFn;
+  labelWakes?: LabelWakeGate;
+};
+
+/**
+ * The label-update event's slice: the identity mapping, the label-wake gate,
+ * the settled-label read and the handler's environment.
+ */
+export type UpdateDispatchSlice = {
+  connection: ForgeConnection;
+  projectId: string;
+  apiToken: string;
+  dispatchDeps: DispatchDeps | null;
+  env?: NodeJS.ProcessEnv;
+  readMr?: ReadMrFn;
+  labelWakes?: LabelWakeGate;
+  labelSettleMs?: number;
+};
+
 /** What the dispatcher reads: the shared closure inputs plus each event slice. */
 export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice & {
   projectId: string;
@@ -104,4 +133,8 @@ export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice & {
    * shares it; direct cases inject their own set per case.
    */
   ciCapNotified: Set<string>;
+  /** The handler's environment: which forge and host; the process env when absent. */
+  env?: NodeJS.ProcessEnv;
+  /** See `RelayDeps.labelSettleMs`. */
+  labelSettleMs?: number;
 };
