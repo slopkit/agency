@@ -3324,6 +3324,171 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(String(triggered[0]?.payload.message)).toContain("mr_ask_human");
     expect(String(triggered[0]?.payload.message)).not.toContain("Fix it");
   });
+
+  it("reads nothing for a pipeline that has not ended, and still logs it", async () => {
+    const readMr = vi.fn(async () => null);
+    const readMrPipelines = vi.fn(async () => []);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      for (const status of ["created", "pending", "running", "canceled"]) {
+        const result = await postHook(pipelineEvent(status), {
+          readMr,
+          readMrPipelines,
+        });
+        expect(result.triggered).toEqual([]);
+        expect(log).toHaveBeenCalledWith(
+          `relay: pipeline project=42 mr=!12 status=${status} ` +
+            `wake=false reason=pipeline_${status}`,
+        );
+      }
+    } finally {
+      log.mockRestore();
+    }
+    expect(readMr).not.toHaveBeenCalled();
+    expect(readMrPipelines).not.toHaveBeenCalled();
+  });
+
+  it("reads the pipeline list for a failure only", async () => {
+    const readMrPipelines = vi.fn(async () => [{ status: "failed" }]);
+    const deps = {
+      ...pipelineDeps(["kit::task", "status::deploy-approved"], []),
+      readMrPipelines,
+    };
+
+    const green = await postHook(pipelineEvent("success"), deps);
+    expect(green.triggered).toHaveLength(1);
+    expect(readMrPipelines).not.toHaveBeenCalled();
+
+    const red = await postHook(pipelineEvent("failed"), deps);
+    expect(red.triggered).toHaveLength(1);
+    expect(readMrPipelines).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("createRelayHandler — GitLab reads per wake", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** One handler over the real preflight and clone reads, and what they asked. */
+  function countingHandler() {
+    const reads: string[] = [];
+    let repo = "g/p";
+    vi.stubGlobal("fetch", async (url: string) => {
+      const path = new URL(url).pathname.replace("/api/v4/projects/42", "");
+      reads.push(path || "project");
+      const body = path === ""
+        ? { http_url_to_repo: `https://gitlab.example/${repo}.git` }
+        : /^\/merge_requests\/\d+$/.test(path)
+        ? {
+          title: "t",
+          labels: [],
+          source_branch: "feature/x",
+          target_branch: "main",
+        }
+        : [];
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    let now = 1_000_000;
+    const mock = mockRuntimeClient();
+    const handler = createRelayHandler(HOOK_ENV, {
+      client: mock.client,
+      fetchPreviousNoteAuthor: async () => null,
+      recordSession: async () => {},
+      ensureWebhook: async () => {},
+      readMr: async () => null,
+      labelSettleMs: 0,
+      now: () => now,
+    });
+    const deliver = async (attributes: Record<string, unknown>) => {
+      reads.length = 0;
+      const { req, res, done } = mockReqRes(
+        {
+          object_kind: "merge_request",
+          project: { id: 42, default_branch: "main" },
+          object_attributes: attributes,
+          changes: {
+            labels: {
+              previous: [{ title: "kit::task" }],
+              current: attributes.labels,
+            },
+          },
+        },
+        "POST",
+        "/hooks/gitlab",
+        { "x-gitlab-token": "test-token" },
+      );
+      const handled = handler(req, res);
+      await done;
+      await handled;
+      const { workdirClone, workdirRef } = mock.triggered.at(-1)!;
+      return { workdirClone, workdirRef, reads: [...reads] };
+    };
+    return {
+      mock,
+      wake: (iid: number) =>
+        deliver({
+          action: "update",
+          id: iid,
+          iid,
+          labels: [{ title: "kit::task" }, { title: "status::ready-for-review" }],
+        }),
+      split: (iid: number) =>
+        deliver({
+          action: "merge",
+          id: iid,
+          iid,
+          labels: [{ title: "kit::spec" }],
+        }),
+      advance: (ms: number) => {
+        now += ms;
+      },
+      rename: (path: string) => {
+        repo = path;
+      },
+    };
+  }
+
+  const preflightReads = (iid: number) =>
+    ["/resource_label_events", "", "/discussions", "/commits"]
+      .map((suffix) => `/merge_requests/${iid}${suffix}`);
+
+  it("reads the merge request once and the project once for many wakes", async () => {
+    const relay = countingHandler();
+    const clone = {
+      workdirClone: "https://gitlab.example/g/p.git",
+      workdirRef: "feature/x",
+    };
+
+    expect(await relay.wake(4)).toEqual({
+      ...clone,
+      reads: [...preflightReads(4), "project"],
+    });
+    expect(await relay.wake(5)).toEqual({ ...clone, reads: preflightReads(5) });
+    expect(relay.mock.triggered).toHaveLength(2);
+  });
+
+  it("clones the target branch for a split, which has no preflight read", async () => {
+    const relay = countingHandler();
+    await relay.wake(4);
+
+    expect(await relay.split(8)).toEqual({
+      workdirClone: "https://gitlab.example/g/p.git",
+      workdirRef: "main",
+      reads: ["/merge_requests/8"],
+    });
+  });
+
+  it("follows a renamed project once the cached clone URL expires", async () => {
+    const relay = countingHandler();
+    await relay.wake(4);
+    relay.rename("g/renamed");
+    relay.advance(5 * 60 * 1000 + 1);
+
+    const after = await relay.wake(5);
+    expect(after.reads).toContain("project");
+    expect(after.workdirClone).toBe("https://gitlab.example/g/renamed.git");
+  });
 });
 
 

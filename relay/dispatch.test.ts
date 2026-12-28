@@ -1891,6 +1891,45 @@ describe("resolveCloneFromEnv", () => {
     }
   });
 
+  it("reads the pull request on GitHub, whatever the wake already knows", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(String(url));
+      return new Response(
+        JSON.stringify({
+          number: 7,
+          title: "t",
+          state: "open",
+          labels: [],
+          user: { login: "alice" },
+          head: { ref: "feature/new", sha: "a" },
+          base: { ref: "main" },
+        }),
+        { status: 200 },
+      );
+    });
+    const cloneUrls = new Map<string, string>();
+    try {
+      const result = await resolveCloneFromEnv(
+        { ...work, mrIid: 7, mode: "agent", sourceBranch: "feature/old" },
+        {
+          KIT_FORGE: "github",
+          GITHUB_REPOSITORY: "acme/app",
+          GITLAB_TOKEN: "tok",
+        },
+        cloneUrls,
+      );
+      expect(result).toEqual({
+        cloneUrl: "https://github.com/acme/app.git",
+        branch: "feature/new",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(urls).toEqual(["https://api.github.com/repos/acme/app/pulls/7"]);
+    expect(cloneUrls.size).toBe(0);
+  });
+
   it("prefers GITLAB_HOST over an inherited CI_API_V4_URL", async () => {
     const urls: string[] = [];
     const fetchFn = vi.fn(async (url: string) => {

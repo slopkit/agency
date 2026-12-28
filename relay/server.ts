@@ -316,7 +316,7 @@ export type RelayDeps = {
   }) => Promise<boolean>;
   /** GitLab read for the operator start panel (tests inject a fake). */
   gitlabRead?: (path: string) => Promise<unknown>;
-  /** Clock for the panel list caches (tests). */
+  /** Clock for the panel list and clone URL caches (tests). */
   now?: () => number;
   /**
    * Console session lookup for the operator routes. The default reads the
@@ -482,6 +482,8 @@ const WEBHOOK_ENSURE_TTL_MS = 60 * 60 * 1000;
 const LABEL_ENSURE_TTL_MS = 6 * 60 * 60 * 1000;
 /** How long a project without `.slopkit/config.*` waits before it is read again. */
 const LABEL_NOT_ENROLLED_TTL_MS = 10 * 60 * 1000;
+/** How long a project's clone URL holds: short, because projects get renamed. */
+const CLONE_URL_TTL_MS = 5 * 60 * 1000;
 /** See `RelayDeps.labelSettleMs`. */
 const LABEL_SETTLE_MS = 2500;
 /** Two deliveries of one label state closer than this wake once. */
@@ -729,13 +731,14 @@ export function createRelayHandler(
   const transcripts = deps.transcripts === null
     ? undefined
     : deps.transcripts ?? transcriptReaderFromEnv(env);
+  const cloneUrls = createTtlCache<string>(CLONE_URL_TTL_MS, deps.now);
   const buildDispatchDeps = (client: RuntimeApi): DispatchDeps => ({
     client,
     env,
     preflight: deps.preflight ??
       ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
-      ((work) => resolveCloneFromEnv(work, env)),
+      ((work) => resolveCloneFromEnv(work, env, cloneUrls)),
     readMr: ({ projectId, mrIid }) => {
       const args = { projectId, mrIid, token: gitlabToken(env) };
       return deps.readMr ? deps.readMr(args) : defaultReadMr({ ...args, env });

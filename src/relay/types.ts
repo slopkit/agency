@@ -45,6 +45,8 @@ export type AgentWork = {
   mrNotOpenAtWake?: boolean;
   mode?: JobMode;
   defaultBranch?: string;
+  /** The MR's source branch as the preflight read it; absent when it was bypassed. */
+  sourceBranch?: string;
   // Steward mention context (role === "steward")
   noteId?: number;
   noteBody?: string;

@@ -38,6 +38,15 @@ export async function handleCiEvent(
   if (!mrIid || !status) return null;
   if (!ctx.apiToken) return null;
   if (!ctx.dispatchDeps) return missingRuntime();
+  // GitLab sends one event per status step and only the end wakes anyone, so
+  // the other steps read nothing.
+  if (status !== "success" && status !== "failed") {
+    console.log(
+      `relay: pipeline project=${ctx.projectId} mr=!${mrIid} status=${status} ` +
+        `wake=false reason=pipeline_${status}`,
+    );
+    return { dispatched: 0 };
+  }
   const readMr = ctx.readMr ?? defaultReadMr;
   const readPipelines = ctx.readMrPipelines ?? defaultReadMrPipelines;
   const mr = await readMr({
@@ -46,11 +55,14 @@ export async function handleCiEvent(
     token: ctx.apiToken,
   });
   if (!mr) return null;
-  const pipelines = await readPipelines({
-    projectId: ctx.projectId,
-    mrIid,
-    token: ctx.apiToken,
-  }).catch(() => []);
+  // Only the failure cap counts earlier pipelines.
+  const pipelines = status === "failed"
+    ? await readPipelines({
+      projectId: ctx.projectId,
+      mrIid,
+      token: ctx.apiToken,
+    }).catch(() => [])
+    : [];
   const decision = decidePipelineWake({
     pipelineStatus: status,
     labels: mr.labels,
