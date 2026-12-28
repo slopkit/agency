@@ -20,6 +20,7 @@ import {
   type JanitorLane,
 } from "../../gitlab/janitor-lane.ts";
 import {
+  docsMergeReady,
   HUMAN,
   KIT,
   STATUS,
@@ -795,10 +796,7 @@ export async function merge(
     ? mr.labels
     : await ctx.getCurrentLabels();
   const status = parseMrStatus(labels);
-  const docsMerge = ctx.role === "documenter" &&
-    labels.includes(KIT.docs) &&
-    (status === STATUS.deployApproved ||
-      (status === STATUS.approved && !labels.includes(KIT.preview)));
+  const docsMerge = ctx.role === "documenter" && docsMergeReady(labels);
   const specMerge = ctx.role === "guardian" &&
     labels.includes(KIT.spec) && labels.includes(KIT.protector);
   if (!docsMerge && !specMerge && status !== STATUS.deployApproved) {

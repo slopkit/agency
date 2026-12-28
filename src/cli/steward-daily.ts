@@ -43,10 +43,9 @@ import { stewardCreateEnv } from "../runtime/steward-env.ts";
 import {
   DispatchUnconfirmedError,
   dispatchDailySession,
-  dispatchExitCode,
   dispatchLine,
   replaceDailySession,
-  reportDispatchError,
+  runDailyEntrypoint,
   type DailySessionClient,
   type DailySessionDispatch,
   type DailySessionDispatchInputs,
@@ -473,8 +472,5 @@ async function main(): Promise<void> {
 }
 
 if (import.meta.main) {
-  main().catch((err) => {
-    reportDispatchError(err);
-    process.exit(dispatchExitCode(err));
-  });
+  void runDailyEntrypoint(main);
 }
