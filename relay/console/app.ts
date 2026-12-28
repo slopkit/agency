@@ -40,6 +40,7 @@ import type { CollectResult } from "./collect.ts";
 import type { CollectSpecsOptions } from "./specs.ts";
 import type { SpecRun } from "./tree.ts";
 import type { TaskView } from "./task.ts";
+import { errorMessage } from "../../src/errors.ts";
 import type { ChangeDiff } from "../../src/forge/types.ts";
 import { isTaskAction, type TaskAction } from "./actions.ts";
 import type { TaskActionResult } from "./live.ts";
@@ -351,7 +352,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
       deps.fetchFn ?? fetch,
     );
   } catch (error) {
-    console.error(`relay: console token exchange failed: ${String(error)}`);
+    console.error(`relay: console token exchange failed: ${errorMessage(error)}`);
     return fail(ctx, describeOAuthError(error, forgeName(deps.oauth)));
   }
 
@@ -363,7 +364,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
       deps.fetchFn ?? fetch,
     );
   } catch (error) {
-    console.error(`relay: console user lookup failed: ${String(error)}`);
+    console.error(`relay: console user lookup failed: ${errorMessage(error)}`);
     return fail(
       ctx,
       `${forgeName(deps.oauth)} accepted the sign-in but would not return your profile. ` +
@@ -384,7 +385,7 @@ async function callback(ctx: ConsoleContext): Promise<void> {
       accessExpiresAt: tokens.accessExpiresAt,
     });
   } catch (error) {
-    console.error(`relay: console session store failed: ${String(error)}`);
+    console.error(`relay: console session store failed: ${errorMessage(error)}`);
     return fail(
       ctx,
       `You signed in to ${forgeName(deps.oauth)}, but the relay could not save the session. ` +
@@ -556,7 +557,7 @@ async function apiInbox(
     });
     sendJson(ctx.res, 200, result);
   } catch (error) {
-    console.error(`relay: console inbox failed: ${String(error)}`);
+    console.error(`relay: console inbox failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
@@ -633,7 +634,7 @@ async function apiSpecs(
     }
     sendJson(ctx.res, 200, { projectId, specs: summarise(runs) });
   } catch (error) {
-    console.error(`relay: console specs failed: ${String(error)}`);
+    console.error(`relay: console specs failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
@@ -664,7 +665,7 @@ async function listSpecsForProjects(
           sessionId: session.id,
         }).catch((error) => {
           console.error(
-            `relay: console specs failed project=${projectId}: ${String(error)}`,
+            `relay: console specs failed project=${projectId}: ${errorMessage(error)}`,
           );
           return [];
         })
@@ -678,7 +679,7 @@ async function listSpecsForProjects(
     );
     sendJson(ctx.res, 200, { projectIds, specs });
   } catch (error) {
-    console.error(`relay: console specs list failed: ${String(error)}`);
+    console.error(`relay: console specs list failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
@@ -722,7 +723,7 @@ async function autoSpecs(
       specs: [],
     });
   } catch (error) {
-    console.error(`relay: console specs probe failed: ${String(error)}`);
+    console.error(`relay: console specs probe failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
@@ -752,7 +753,7 @@ async function apiTask(
     });
     sendJson(ctx.res, 200, { task });
   } catch (error) {
-    console.error(`relay: console task failed: ${String(error)}`);
+    console.error(`relay: console task failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }
@@ -794,7 +795,7 @@ async function apiComment(
     });
     sendJson(ctx.res, 201, { id: note.id });
   } catch (error) {
-    console.error(`relay: console comment failed: ${String(error)}`);
+    console.error(`relay: console comment failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "gitlab write failed" });
   }
 }
@@ -842,7 +843,7 @@ async function apiTaskAction(
     if (result.ok) sendJson(ctx.res, 200, { message: result.message });
     else sendJson(ctx.res, result.status, { error: result.error });
   } catch (error) {
-    console.error(`relay: console action ${body.action} failed: ${String(error)}`);
+    console.error(`relay: console action ${body.action} failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "the forge refused the change" });
   }
 }
@@ -865,7 +866,7 @@ async function apiTaskDiff(
     const files = await ctx.deps.taskDiff({ projectId, iid, token: session.accessToken });
     sendJson(ctx.res, 200, { files });
   } catch (error) {
-    console.error(`relay: console diff failed: ${String(error)}`);
+    console.error(`relay: console diff failed: ${errorMessage(error)}`);
     sendJson(ctx.res, 502, { error: "forge read failed" });
   }
 }

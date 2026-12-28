@@ -10,7 +10,7 @@
  * criteria live in the `review-documentation` skill and in
  * `persona-documenter`, so a wording change here cannot loosen a rule there.
  */
-import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
+import { STATUS, parseMrStatus } from "../gitlab/labels.ts";
 
 /**
  * The documenter's wake at `testing-done`.
@@ -67,9 +67,4 @@ export function stateWakeMessage(
     return buildDocsReviewMessage({ mrIid });
   }
   return null;
-}
-
-/** Whether the MR is already documentation, so the step does not apply. */
-export function isDocsOnlyMr(labels: readonly string[]): boolean {
-  return labels.includes(KIT.docs);
 }

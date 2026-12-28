@@ -3,7 +3,6 @@ import { KIT, STATUS } from "../gitlab/labels.ts";
 import {
   buildDocsReviewMessage,
   buildDocumentStepMessage,
-  isDocsOnlyMr,
   stateWakeMessage,
 } from "./docs-step-message.ts";
 
@@ -43,12 +42,5 @@ describe("stateWakeMessage", () => {
     expect(buildDocumentStepMessage({ mrIid: 1, labels: [] })).not.toBe(
       buildDocsReviewMessage({ mrIid: 1 }),
     );
-  });
-});
-
-describe("isDocsOnlyMr", () => {
-  it("recognises the exemption", () => {
-    expect(isDocsOnlyMr([KIT.docs, STATUS.approved])).toBe(true);
-    expect(isDocsOnlyMr([KIT.task, STATUS.approved])).toBe(false);
   });
 });

@@ -38,6 +38,7 @@ import {
 } from "../src/runtime/steward-page.ts";
 import { cliFlags } from "../src/util/cli-args.ts";
 import { utcDay } from "../src/util/day.ts";
+import { sleep as defaultSleep } from "../src/util/timeout.ts";
 
 /** The guard's own budget: half an hour of attempts, one every fifteen seconds. */
 export const DEFAULT_WAIT_S = 1800;
@@ -127,8 +128,7 @@ export async function run({
   args,
   env,
   fetchImpl,
-  sleep = (ms: number) =>
-    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  sleep = defaultSleep,
   log = console.log,
   logError = console.error,
   now = () => new Date(),

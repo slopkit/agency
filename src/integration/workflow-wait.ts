@@ -6,6 +6,7 @@
 import { agentUsernameForRole } from "../agents/role-username.ts";
 import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
+import { sleep as defaultSleep } from "../util/timeout.ts";
 
 export function agentUsername(role: string): string {
   return agentUsernameForRole(role);
@@ -222,8 +223,7 @@ export async function pollUntil<T>(
   probe: () => Promise<T | null | undefined>,
   opts: PollUntilOpts,
 ): Promise<T> {
-  const sleep = opts.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
   const maxTransientMs = opts.maxTransientMs ?? DEFAULT_MAX_TRANSIENT_MS;
   const start = now();

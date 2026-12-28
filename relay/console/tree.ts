@@ -220,7 +220,3 @@ export function buildSpecRuns(input: BuildInput): SpecRun[] {
       b.counts.total - a.counts.total || a.title.localeCompare(b.title)
     );
 }
-
-export function findSpecRun(runs: SpecRun[], slug: string): SpecRun | null {
-  return runs.find((run) => run.slug === slug) ?? null;
-}

@@ -1,0 +1,5 @@
+// Hunt Snapshot v1
+
+exports[`A failed task read logs the forge error without its class name › failed read log`] = `
+relay: console task failed: get MR !55: 500 {"message":"forge down"}
+`;
