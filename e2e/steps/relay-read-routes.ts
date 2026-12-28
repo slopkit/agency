@@ -51,11 +51,12 @@ function ask(
   method: string,
   url: string,
   headers: Record<string, string> = {},
+  opts: { body?: string; agent?: false } = {},
 ): Promise<Answer> {
   return new Promise((resolve, reject) => {
     const req = http.request(
       `${base}${url}`,
-      { method, headers },
+      { method, headers, ...(opts.agent === false ? { agent: false } : {}) },
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -69,7 +70,7 @@ function ask(
       },
     );
     req.on("error", reject);
-    req.end();
+    req.end(opts.body);
   });
 }
 
@@ -376,6 +377,98 @@ Then(
     assert.equal(answer.status, 404);
     assert.equal(answer.body, "not found");
     assert.equal(answer.headers["content-type"], undefined);
+  },
+);
+
+When(
+  "a client posts a re-drive with an unknown field, oversized bodies to re-drive and operator start, and a webhook payload without a project id",
+  async (ctx: Context) => {
+    const s = state(ctx);
+    const base = s.base as string;
+    const answers: Record<string, Answer> = {};
+    answers.redriveRefused = await ask(
+      base,
+      "POST",
+      "/api/redrive",
+      {
+        "x-gitlab-token": WEBHOOK_TOKEN,
+        "content-type": "application/json",
+      },
+      { body: JSON.stringify({ prompt: "smuggled" }) },
+    );
+    // A refused oversized body leaves the connection unusable, so these two
+    // deliveries get their own sockets.
+    answers.redriveTooLarge = await ask(
+      base,
+      "POST",
+      "/api/redrive",
+      {
+        "x-gitlab-token": WEBHOOK_TOKEN,
+        "content-type": "application/json",
+        "content-length": "70000",
+      },
+      { agent: false },
+    );
+    answers.operatorTooLarge = await ask(
+      base,
+      "POST",
+      "/api/operator/start",
+      {
+        authorization: `Bearer ${RUNTIME_TOKEN}`,
+        "content-type": "application/json",
+        "content-length": "70000",
+      },
+      { agent: false },
+    );
+    answers.webhookNoProject = await ask(
+      base,
+      "POST",
+      "/hooks/gitlab",
+      {
+        "x-gitlab-token": WEBHOOK_TOKEN,
+        "content-type": "application/json",
+      },
+      { body: JSON.stringify({ object_kind: "push" }) },
+    );
+    s.answers = answers;
+  },
+);
+
+Then(
+  "the refused re-drive answers 400 JSON naming the unknown field",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.redriveRefused;
+    assert.equal(answer.status, 400);
+    assert.equal(answer.headers["content-type"], "application/json");
+    assert.deepEqual(JSON.parse(answer.body), {
+      outcome: "refused",
+      reason: "unknown field prompt: the relay composes the prompt",
+    });
+  },
+);
+
+Then(
+  "each oversized body answers 413 JSON saying the body is too large",
+  (ctx: Context) => {
+    const answers = state(ctx).answers!;
+    for (const key of ["redriveTooLarge", "operatorTooLarge"]) {
+      const answer = answers[key];
+      assert.equal(answer.status, 413, key);
+      assert.equal(answer.headers["content-type"], "application/json", key);
+      assert.deepEqual(JSON.parse(answer.body), {
+        error: "request body too large",
+      });
+    }
+  },
+);
+
+Then(
+  "the webhook without a project id answers 500 without a content type saying the project id is missing",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.webhookNoProject;
+    assert.equal(answer.status, 500);
+    assert.equal(answer.headers["content-type"], undefined);
+    assert.equal(answer.body, "project id missing from webhook");
   },
 );
 
