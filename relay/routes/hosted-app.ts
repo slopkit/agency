@@ -13,9 +13,8 @@ import {
 import type { TenantRegistry } from "../../src/tenants/registry.ts";
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { TenantStore } from "../../src/tenants/store.ts";
-import { verifyGitHubSignature } from "../../src/forge/github-events.ts";
 import {
-  readWebhookBody,
+  readSignedGitHubDelivery,
   type ConnectionHandlers,
   type GitHubDelivery,
 } from "../connection-handlers.ts";
@@ -155,8 +154,6 @@ export function createHostedAppHandler(deps: HostedAppRouteDeps): RouteHandler {
       handlers.unavailable(res, "app", new Error("hosted relay has no database"));
       return true;
     }
-    const raw = await readWebhookBody(req, res);
-    if (raw === null) return true;
     let secret: string | null;
     try {
       secret = await secrets.get(app.webhookSecretRef);
@@ -164,20 +161,9 @@ export function createHostedAppHandler(deps: HostedAppRouteDeps): RouteHandler {
       handlers.unavailable(res, "app", error);
       return true;
     }
-    if (
-      !secret ||
-      !verifyGitHubSignature(secret, raw, String(req.headers["x-hub-signature-256"] ?? ""))
-    ) {
-      sendText(res, 401, "unauthorized");
-      return true;
-    }
-    let payload: GitHubDelivery;
-    try {
-      payload = JSON.parse(raw) as GitHubDelivery;
-    } catch {
-      sendBody(res, 400, "body is not JSON");
-      return true;
-    }
+    const delivery = await readSignedGitHubDelivery(req, res, secret);
+    if (delivery === null) return true;
+    const { payload, raw } = delivery;
     const event = String(req.headers["x-github-event"] ?? "");
     try {
       if (event === "installation" || event === "installation_repositories") {

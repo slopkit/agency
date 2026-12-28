@@ -568,6 +568,12 @@ const AUTO_PROBE_LIMIT = 8;
 /** A rail group selection may name several projects; keep the fan-out bounded. */
 const MAX_SPEC_PROJECTS = 12;
 
+/** A positive integer id from a query or body value, or null. */
+function positiveInt(value: unknown): number | null {
+  const id = Number(value);
+  return Number.isInteger(id) && id > 0 ? id : null;
+}
+
 function summarise(runs: SpecRun[], project?: { id: number; path?: string }) {
   return runs.map((run) => ({
     slug: run.slug,
@@ -592,13 +598,13 @@ async function apiSpecs(
   // A rail selection can be one project, or every project under a group.
   const requestedIds = (ctx.url.searchParams.get("projectIds") || "")
     .split(",")
-    .map((part) => Number(part.trim()))
-    .filter((id) => Number.isInteger(id) && id > 0);
-  const single = Number(ctx.url.searchParams.get("projectId"));
+    .map((part) => positiveInt(part.trim()))
+    .filter((id): id is number => id !== null);
+  const single = positiveInt(ctx.url.searchParams.get("projectId"));
   const ids = [...new Set(
     requestedIds.length
       ? requestedIds
-      : Number.isInteger(single) && single > 0
+      : single !== null
       ? [single]
       : [],
   )];
@@ -735,13 +741,13 @@ async function apiTask(
   ctx: ConsoleContext,
   session: ConsoleSession,
 ): Promise<void> {
-  const projectId = Number(ctx.url.searchParams.get("projectId"));
-  const iid = Number(ctx.url.searchParams.get("iid"));
-  if (!Number.isInteger(projectId) || projectId <= 0) {
+  const projectId = positiveInt(ctx.url.searchParams.get("projectId"));
+  const iid = positiveInt(ctx.url.searchParams.get("iid"));
+  if (projectId === null) {
     sendJson(ctx.res, 400, { error: "projectId is required" });
     return;
   }
-  if (!Number.isInteger(iid) || iid <= 0) {
+  if (iid === null) {
     sendJson(ctx.res, 400, { error: "iid is required" });
     return;
   }
@@ -767,14 +773,14 @@ async function apiComment(
     sendJson(ctx.res, 400, { error: "expected a JSON body" });
     return;
   }
-  const projectId = Number(body.projectId);
-  const iid = Number(body.iid);
+  const projectId = positiveInt(body.projectId);
+  const iid = positiveInt(body.iid);
   const text = typeof body.body === "string" ? body.body.trim() : "";
-  if (!Number.isInteger(projectId) || projectId <= 0) {
+  if (projectId === null) {
     sendJson(ctx.res, 400, { error: "projectId is required" });
     return;
   }
-  if (!Number.isInteger(iid) || iid <= 0) {
+  if (iid === null) {
     sendJson(ctx.res, 400, { error: "iid is required" });
     return;
   }
@@ -813,13 +819,13 @@ async function apiTaskAction(
     sendJson(ctx.res, 400, { error: "expected a JSON body" });
     return;
   }
-  const projectId = Number(body.projectId);
-  const iid = Number(body.iid);
-  if (!Number.isInteger(projectId) || projectId <= 0) {
+  const projectId = positiveInt(body.projectId);
+  const iid = positiveInt(body.iid);
+  if (projectId === null) {
     sendJson(ctx.res, 400, { error: "projectId is required" });
     return;
   }
-  if (!Number.isInteger(iid) || iid <= 0) {
+  if (iid === null) {
     sendJson(ctx.res, 400, { error: "iid is required" });
     return;
   }
@@ -856,9 +862,9 @@ async function apiTaskDiff(
     sendJson(ctx.res, 501, { error: "diffs are not available here" });
     return;
   }
-  const projectId = Number(ctx.url.searchParams.get("projectId"));
-  const iid = Number(ctx.url.searchParams.get("iid"));
-  if (!Number.isInteger(projectId) || projectId <= 0 || !Number.isInteger(iid) || iid <= 0) {
+  const projectId = positiveInt(ctx.url.searchParams.get("projectId"));
+  const iid = positiveInt(ctx.url.searchParams.get("iid"));
+  if (projectId === null || iid === null) {
     sendJson(ctx.res, 400, { error: "projectId and iid are required" });
     return;
   }

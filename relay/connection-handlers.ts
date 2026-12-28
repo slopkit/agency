@@ -13,6 +13,7 @@
 import { errorMessage } from "../src/errors.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { verifyGitHubSignature } from "../src/forge/github-events.ts";
 import { connectionEnv } from "../src/tenants/connection-env.ts";
 import type { TenantRegistry } from "../src/tenants/registry.ts";
 import type { SecretStore } from "../src/tenants/secrets.ts";
@@ -82,6 +83,36 @@ export async function readWebhookBody(
     return await readBody(req, WEBHOOK_MAX_BODY_BYTES);
   } catch (error) {
     sendBody(res, 413, errorMessage(error));
+    return null;
+  }
+}
+
+/**
+ * Read one signed GitHub delivery, verifying the signature over the raw bytes
+ * before parsing. Answers 413, 401 or 400 itself and returns null once it has
+ * answered; otherwise hands back the payload and the raw body for replay.
+ */
+export async function readSignedGitHubDelivery(
+  req: IncomingMessage,
+  res: ServerResponse,
+  secret: string | null,
+): Promise<{ payload: GitHubDelivery; raw: string } | null> {
+  const raw = await readWebhookBody(req, res);
+  if (raw === null) return null;
+  if (
+    !verifyGitHubSignature(
+      secret ?? "",
+      raw,
+      String(req.headers["x-hub-signature-256"] ?? ""),
+    )
+  ) {
+    sendText(res, 401, "unauthorized");
+    return null;
+  }
+  try {
+    return { payload: JSON.parse(raw) as GitHubDelivery, raw };
+  } catch {
+    sendBody(res, 400, "body is not JSON");
     return null;
   }
 }
