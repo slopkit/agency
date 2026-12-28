@@ -1039,10 +1039,10 @@ export class GitLabClient {
       { error: "list merged MRs" },
     ) ?? [];
     for (const mr of mrs) {
-      if (mr.merge_commit_sha === sha || mr.sha === sha) return mr;
+      if (mr.merge_commit_sha === sha || mr.sha === sha) return withLabels(mr);
       // merge commit parents often include the MR head
       if (mr.merge_commit_sha && sha.startsWith(mr.merge_commit_sha)) {
-        return mr;
+        return withLabels(mr);
       }
     }
     // Fallback: commits API on each recent MR is heavy; try merge-base via

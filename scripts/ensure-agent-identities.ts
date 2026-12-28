@@ -87,8 +87,7 @@ export function accessForRole(
 }
 
 /**
- * The admin credential, the pipeline's instance and the fetch seam, read per
- * call. `pickToken` keeps the override order this helper owns: the shape takes
+ * The admin credential and the pipeline's instance, read per call. `pickToken` keeps the override order this helper owns: the shape takes
  * an already-resolved credential and never ranks variables itself.
  */
 function adminToken(): { token: string; source: string } {

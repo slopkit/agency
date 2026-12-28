@@ -49,16 +49,6 @@ export function markerTargetLabel(target: MarkerTarget | null): string {
   return target.kind === "comment" ? `comment:${target.noteId}` : "merge_request";
 }
 
-/**
- * The account a marker is cast as: the role's own `bot-<role>` identity, the one
- * whose PAT the plan carries.
- *
- * Both the write and the read are scoped to it. GitLab awards are per user, so
- * another role's ✅ on the same comment says nothing about this role's wake —
- * and a person's 👀 or ✔️ says nothing at all. Reading the target's awards
- * without this filter would let whichever role finished first silence every
- * other role on that comment, and every role on an MR for the MR's life.
- */
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */
 export type MarkerSkipReason =
   | "wake-expects-no-reply"
@@ -335,6 +325,8 @@ export async function castWakeMarker(
   const target: MarkerTarget = plan.target;
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
+  // The role's own `bot-<role>` account, the one whose PAT the plan carries;
+  // both the read and the write are scoped to it.
   const identity = agentUsernameForRole(plan.role).toLowerCase();
   const client: WakeMarkerClient = opts.client ?? (
     forgeKindFromEnv() === "github"
