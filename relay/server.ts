@@ -1997,7 +1997,8 @@ if (import.meta.main) {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);
       if (!res.headersSent) {
-        res.writeHead(500, { "Content-Type": "text/plain" });
+        sendBody(res, 500, "", { "Content-Type": "text/plain" });
+        return;
       }
       res.end();
     });

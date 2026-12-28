@@ -7,6 +7,7 @@
  * instead of inside the route that happened to need them first.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { sendHtml, sendJson } from "./reply.ts";
 
 /** Largest request body the relay will buffer (a start prompt is 8k chars). */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -75,12 +76,8 @@ export async function bodyOr413(
     return await readBody(req);
   } catch (error) {
     if (!(error instanceof BodyTooLarge)) return "";
-    const body = json
-      ? JSON.stringify({ error: "request body too large" })
-      : "<!DOCTYPE html><p>request body too large</p>";
-    res.writeHead(413, {
-      "Content-Type": json ? "application/json" : "text/html; charset=utf-8",
-    }).end(body);
+    if (json) sendJson(res, 413, { error: "request body too large" });
+    else sendHtml(res, 413, "<!DOCTYPE html><p>request body too large</p>");
     return null;
   }
 }

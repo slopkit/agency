@@ -13,6 +13,13 @@ Feature: Relay read routes
     And a path nobody claims answers not found without a content type
     And a refused webhook answers unauthorized as plain text
 
+  Scenario: A refused re-drive, an oversized body and a webhook without a project id answer their own replies
+    Given a relay started with its webhook token and runtime token
+    When a client posts a re-drive with an unknown field, oversized bodies to re-drive and operator start, and a webhook payload without a project id
+    Then the refused re-drive answers 400 JSON naming the unknown field
+    And each oversized body answers 413 JSON saying the body is too large
+    And the webhook without a project id answers 500 without a content type saying the project id is missing
+
   Scenario: The GitHub App hook path is a connection hook when not hosted
     Given a relay started with its webhook token and runtime token
     When a client posts to the GitHub App hook path

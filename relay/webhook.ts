@@ -31,7 +31,7 @@ import {
   getRelayObservability,
   type RelayObservability,
 } from "./observability.ts";
-import { ackOnce, sendText } from "./reply.ts";
+import { ackOnce, sendBody, sendText } from "./reply.ts";
 import { recordWebhookRefusal, webhookTarget } from "./webhook-refusal.ts";
 
 /** Public /hooks/gitlab URL: KIT_WEBHOOK_URL, else Host on the inbound request. */
@@ -201,7 +201,7 @@ async function readEvent(
 
   if (!projectId) {
     refuse(run, 500, `project id missing object_kind=${kind}`);
-    run.res.writeHead(500).end("project id missing from webhook");
+    sendBody(run.res, 500, "project id missing from webhook");
     return false;
   }
   return true;
@@ -382,7 +382,7 @@ async function handleIssueSync(
   const apiToken = run.apiToken as string;
   if (!apiToken) {
     console.error("relay: no GITLAB_TOKEN");
-    run.res.writeHead(500).end("GITLAB_TOKEN required");
+    sendBody(run.res, 500, "GITLAB_TOKEN required");
     return false;
   }
   const upstream = await wiring.runProjectPipeline({
@@ -400,8 +400,9 @@ async function handleIssueSync(
   } else {
     console.log(`relay: ok ${upstream.status} project=${projectId}`);
   }
-  run.res.writeHead(upstream.status, { "Content-Type": "application/json" })
-    .end(text);
+  sendBody(run.res, upstream.status, text, {
+    "Content-Type": "application/json",
+  });
   return false;
 }
 
@@ -485,7 +486,7 @@ async function runWebhookTransaction(
     console.error("relay: handler error", error);
     if (!res.headersSent) {
       refuse(run, 400, errorMessage(error));
-      res.writeHead(400).end(errorMessage(error));
+      sendBody(res, 400, errorMessage(error));
     }
   }
 }

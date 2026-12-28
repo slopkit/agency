@@ -484,9 +484,7 @@ export function createTenantStore(db: Queryable, opts: { schema?: boolean } = {}
 
     async putWaitlist(entry) {
       const key = loginKey(entry.login);
-      fail(Number.isSafeInteger(entry.installationId) && entry.installationId > 0
-        ? null
-        : `installation id ${JSON.stringify(entry.installationId)} is not a positive integer`);
+      fail(installationProblem(entry.installationId));
       fail(accountProblem(entry.accountId));
       await ensure();
       await db.query(
@@ -533,7 +531,11 @@ export function createTenantStore(db: Queryable, opts: { schema?: boolean } = {}
   };
 }
 
-function accountProblem(id: unknown): string | null {
+export function installationProblem(id: unknown): string | null {
+  return Number.isSafeInteger(id) && (id as number) > 0 ? null : `installation id ${JSON.stringify(id)} is not a positive integer`;
+}
+
+export function accountProblem(id: unknown): string | null {
   return Number.isSafeInteger(id) && (id as number) > 0 ? null : `account id ${JSON.stringify(id)} is not a positive integer`;
 }
 
