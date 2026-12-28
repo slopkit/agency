@@ -10,6 +10,7 @@
  * The answer is cached per org: an hour when the repo is there, five minutes
  * when it is not, so a repo created by hand is picked up soon after.
  */
+import { errorMessage } from "../errors.ts";
 import { GITHUB_MEMORY_REPO } from "../memory/backend.ts";
 import { getGitHubMemoryRepo, memoryInitCommand } from "../memory/github-api.ts";
 import type { ForgeConnection } from "./types.ts";
@@ -66,7 +67,7 @@ export async function githubMemoryGroup(opts: {
     );
   } catch (err) {
     console.error(
-      `relay: connection ${opts.connection.id}: memory repo lookup for ${org} failed: ${(err as Error).message}`,
+      `relay: connection ${opts.connection.id}: memory repo lookup for ${org} failed: ${errorMessage(err)}`,
     );
   }
   if (!exists && !hit) {

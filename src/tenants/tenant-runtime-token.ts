@@ -37,6 +37,7 @@
  * what the winner stored. A store without versions (tests, one replica)
  * keeps the in-process guard only.
  */
+import { errorMessage } from "../errors.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { mintRigToken } from "../runtime/rig-mint.ts";
 import { roleAgentName } from "../runtime/rig-tokens.ts";
@@ -190,7 +191,7 @@ async function renewInProcess(
   } catch (err) {
     // A renewal that fails keeps the current token while it is valid.
     if (isValid(existing, clock.now())) {
-      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      console.error(`relay: ${ref} not renewed: ${errorMessage(err)}`);
       return existing.token!;
     }
     throw err;
@@ -244,7 +245,7 @@ async function renewSingleWriter(
     delete back.claim;
     if (back.token) await put(ref, JSON.stringify(back), { cas: version + 1 }).catch(() => {});
     if (isValid(existing, clock.now())) {
-      console.error(`relay: ${ref} not renewed: ${(err as Error).message}`);
+      console.error(`relay: ${ref} not renewed: ${errorMessage(err)}`);
       return existing.token!;
     }
     throw err;
