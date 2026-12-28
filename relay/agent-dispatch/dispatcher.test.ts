@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   ChangeEvent,
   CiEvent,
@@ -12,6 +12,8 @@ import type { AgentWork } from "../../src/relay/types.ts";
 import type { ForgeConnection } from "../../src/tenants/types.ts";
 import type { DispatchDeps } from "../dispatch.ts";
 import { MISSING_RUNTIME } from "../env-deps.ts";
+import { buildSplitModeMessage } from "../../src/relay/split-message.ts";
+import { resetJanitorSweeps } from "../server.ts";
 import { dispatchAgentEvent } from "./dispatcher.ts";
 import { createDispatchClosure } from "./shared.ts";
 import type { AgentDispatchInput } from "./types.ts";
@@ -90,6 +92,7 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
   const isOperatorActor = overrides.isOperatorActor ??
     vi.fn(async () => false);
   const writeMrLabels = overrides.writeMrLabels ?? vi.fn(async () => {});
+  const markColdStart = overrides.markColdStart ?? vi.fn(async () => {});
   const input: AgentDispatchInput = {
     projectId: "42",
     projectPath: "group/project",
@@ -104,6 +107,7 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
     fetchPrevNote,
     isOperatorActor,
     writeMrLabels,
+    markColdStart,
     ...overrides,
     ciCapNotified: cap,
   };
@@ -117,6 +121,7 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
     fetchPrevNote,
     isOperatorActor,
     writeMrLabels,
+    markColdStart,
   };
 }
 
@@ -1704,24 +1709,770 @@ describe("agent webhook dispatcher — update handler", () => {
     }
   });
 
-  it("returns null with no side effect for a change action it does not handle", async () => {
-    const { input, readMr, dispatch } = makeInput();
+  it("returns null for a change action it does not handle after printing the entry line", async () => {
+    const logs = spyLogs();
+    try {
+      const { input, readMr, dispatch } = makeInput();
+      const result = await dispatchAgentEvent(
+        changeEvent("assigned", {
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "open",
+            labels: ["kit::task"],
+          },
+          labelDelta: { added: [], removed: [] },
+        }),
+        input,
+      );
+      expect(result).toBeNull();
+      expect(readMr).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      const entry =
+        "relay: mr project=42 mr=!12 action=assigned labels=kit::task";
+      expect(logs.lines().filter((line) => line === entry)).toHaveLength(1);
+    } finally {
+      logs.restore();
+    }
+  });
+});
+
+function reopenEvent(overrides: Partial<ChangeEvent> = {}): ChangeEvent {
+  return changeEvent("reopen", {
+    change: {
+      number: 12,
+      id: 7712,
+      title: "Fix the thing",
+      state: "open",
+      labels: ["kit::task", "status::ready"],
+    },
+    ...overrides,
+  });
+}
+
+function closeEvent(overrides: Partial<ChangeEvent> = {}): ChangeEvent {
+  return changeEvent("close", {
+    change: {
+      number: 12,
+      id: 7712,
+      title: "Fix the thing",
+      state: "closed",
+      labels: ["kit::task", "status::ready"],
+    },
+    ...overrides,
+  });
+}
+
+function mergeEvent(
+  labels: string[],
+  overrides: Partial<ChangeEvent> = {},
+): ChangeEvent {
+  return changeEvent("merge", {
+    change: {
+      number: 12,
+      id: 7712,
+      title: "Fix the thing",
+      state: "merged",
+      labels,
+      sourceBranch: "feature/thing",
+    },
+    ...overrides,
+  });
+}
+
+/** A runtime client whose session create succeeds, so a sweep can report ran. */
+function sweepClient(): DispatchDeps["client"] {
+  return {
+    getByName: vi.fn(async () => null),
+    list: vi.fn(async () => []),
+    create: vi.fn(async (input: { name?: string }) => ({
+      id: "sess-sweep",
+      name: input.name ?? "agency-janitor-42-2026-12-28",
+      agent: "agency-janitor",
+      status: "running",
+    })),
+    prompt: vi.fn(async () => {}),
+    delete: vi.fn(async () => {}),
+  } as unknown as DispatchDeps["client"];
+}
+
+const MERGE_SWEEP_ENV = { KIT_TOKEN_JANITOR: "janitor-pat" };
+
+describe("agent webhook dispatcher — reopen handler", () => {
+  it("marks the cold-start hint, prints the entry line first and dispatches nobody", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      order.push(`log:${String(args[0])}`);
+    });
+    try {
+      const markColdStart = vi.fn(async (projectId: string, mrIid: number) => {
+        order.push(`mark:${projectId}:${mrIid}`);
+      });
+      const { input, dispatch } = makeInput({ markColdStart });
+      const result = await dispatchAgentEvent(reopenEvent(), input);
+      expect(result).toEqual({ dispatched: 0 });
+      expect(markColdStart).toHaveBeenCalledWith("42", 12);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(order).toEqual([
+        "log:relay: mr project=42 mr=!12 action=reopen labels=kit::task,status::ready",
+        "mark:42:12",
+        "log:relay: cold-start hint project=42 mr=!12",
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("marks the hint without a runtime and still returns 0", async () => {
+    const { input, dispatch, markColdStart } = makeInput({ dispatchDeps: null });
+    const result = await dispatchAgentEvent(reopenEvent(), input);
+    expect(result).toEqual({ dispatched: 0 });
+    expect(markColdStart).toHaveBeenCalledWith("42", 12);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent webhook dispatcher — close handler", () => {
+  it("wipes the sessions with mr_closed and returns 1", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      order.push(`log:${String(args[0])}`);
+    });
+    try {
+      const dispatch = vi.fn(async (work: AgentWork) => {
+        order.push(`dispatch:${work.role}`);
+      });
+      const { input } = makeInput({ dispatch });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatch).toHaveBeenCalledWith({
+        projectId: "42",
+        projectPath: "group/project",
+        mrIid: 12,
+        mrId: 7712,
+        role: "wipe",
+        mode: "wipe",
+        message: "",
+        reason: "mr_closed",
+      }, expect.anything());
+      const entry =
+        "log:relay: mr project=42 mr=!12 action=close labels=kit::task,status::ready";
+      expect(order.filter((line) => line === entry)).toHaveLength(1);
+      expect(order[0]).toBe(entry);
+      expect(order).toContain("dispatch:wipe");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("returns missingRuntime without wiping when the relay has no runtime", async () => {
+    const { input, dispatch } = makeInput({ dispatchDeps: null });
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it("clears no label on a close", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "status::ready"],
+      state: "closed",
+    }));
+    const writeMrLabels = vi.fn(async () => {});
+    const { input, dispatch } = makeInput({ readMr, writeMrLabels });
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+  });
+});
+
+describe("agent webhook dispatcher — merge handler", () => {
+  beforeEach(() => {
+    resetJanitorSweeps();
+  });
+
+  it("clears terminal labels and closes the task lane issue above the missing-runtime return", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      order.push(`log:${String(args[0])}`);
+    });
+    try {
+      const readMr = vi.fn(async () => {
+        order.push("readMr");
+        return {
+          id: 7712,
+          labels: ["kit::task", "status::ready"],
+          state: "merged",
+        };
+      });
+      const writeMrLabels = vi.fn(async () => {
+        order.push("writeMrLabels");
+      });
+      const closeIssueLane = vi.fn(async () => {
+        order.push("closeIssueLane");
+        return "closed" as const;
+      });
+      const readOpenJanitorMrs = vi.fn(async () => []);
+      const { input, dispatch } = makeInput({
+        dispatchDeps: null,
+        readMr,
+        writeMrLabels,
+        closeIssueLane,
+        readOpenJanitorMrs,
+      });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::task", "status::ready"], {
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "merged",
+            labels: ["kit::task", "status::ready"],
+            sourceBranch: "plan/issue-3",
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
+      expect(writeMrLabels).toHaveBeenCalledWith({
+        projectId: "42",
+        mrIid: 12,
+        labels: ["kit::task"],
+        token: "token",
+      });
+      expect(closeIssueLane).toHaveBeenCalledWith({
+        projectId: "42",
+        issueNumber: 3,
+        changeNumber: 12,
+      });
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(readOpenJanitorMrs).not.toHaveBeenCalled();
+      const entry =
+        "log:relay: mr project=42 mr=!12 action=merge labels=kit::task,status::ready";
+      expect(order.filter((line) => line === entry)).toHaveLength(1);
+      expect(order[0]).toBe(entry);
+      expect(order.indexOf("readMr")).toBeGreaterThan(0);
+      expect(order.indexOf("writeMrLabels")).toBeGreaterThan(
+        order.indexOf("readMr"),
+      );
+      expect(order.indexOf("closeIssueLane")).toBeGreaterThan(
+        order.indexOf("writeMrLabels"),
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("logs a failed label write and still delivers the merge", async () => {
+    const logs = spyLogs();
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::task", "status::ready"],
+        state: "merged",
+      }));
+      const writeMrLabels = vi.fn(async () => {
+        throw new Error("boom");
+      });
+      const { input, dispatched } = makeInput({ readMr, writeMrLabels });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::task", "status::ready"]),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched[0]).toMatchObject({
+        role: "wipe",
+        mode: "wipe",
+        reason: "mr_merged",
+      });
+      expect(logs.errors()).toContain(
+        "relay: merge live-work labels not cleared project=42 mr=!12 (boom)",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("clears no label without an API token", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "status::ready"],
+      state: "merged",
+    }));
+    const writeMrLabels = vi.fn(async () => {});
+    const { input, dispatch } = makeInput({
+      apiToken: "",
+      readMr,
+      writeMrLabels,
+    });
     const result = await dispatchAgentEvent(
-      changeEvent("merge", {
+      mergeEvent(["kit::task", "status::ready"]),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+  });
+
+  it("clears no label when the event's change is not merged", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task", "status::ready"],
+      state: "open",
+    }));
+    const writeMrLabels = vi.fn(async () => {});
+    const { input, dispatch } = makeInput({ readMr, writeMrLabels });
+    const result = await dispatchAgentEvent(
+      mergeEvent(["kit::task", "status::ready"], {
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "open",
+          labels: ["kit::task", "status::ready"],
+        },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatch).toHaveBeenCalledTimes(1);
+    expect(readMr).not.toHaveBeenCalled();
+    expect(writeMrLabels).not.toHaveBeenCalled();
+  });
+
+  it("closes the task lane issue only for a kit::task lane branch", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task"],
+      state: "merged",
+    }));
+    const closeIssueLane = vi.fn(async () => "closed" as const);
+    const { input } = makeInput({ readMr, closeIssueLane });
+    await dispatchAgentEvent(
+      mergeEvent(["kit::task"], {
         change: {
           number: 12,
           id: 7712,
           title: "Fix the thing",
           state: "merged",
           labels: ["kit::task"],
+          sourceBranch: "plan/issue-3",
         },
-        labelDelta: { added: [], removed: [] },
       }),
       input,
     );
-    expect(result).toBeNull();
-    expect(readMr).not.toHaveBeenCalled();
+    expect(closeIssueLane).toHaveBeenCalledTimes(1);
+    await dispatchAgentEvent(
+      mergeEvent(["kit::spec"], {
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Fix the thing",
+          state: "merged",
+          labels: ["kit::spec"],
+          sourceBranch: "spec/issue-5",
+        },
+      }),
+      input,
+    );
+    await dispatchAgentEvent(
+      mergeEvent(["kit::task"]),
+      input,
+    );
+    expect(closeIssueLane).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a failed lane issue close and still delivers the merge", async () => {
+    const logs = spyLogs();
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::task"],
+        state: "merged",
+      }));
+      const closeIssueLane = vi.fn(async () => {
+        throw new Error("forbidden");
+      });
+      const { input, dispatched } = makeInput({ readMr, closeIssueLane });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::task"], {
+          change: {
+            number: 12,
+            id: 7712,
+            title: "Fix the thing",
+            state: "merged",
+            labels: ["kit::task"],
+            sourceBranch: "plan/issue-3",
+          },
+        }),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched[0]?.reason).toBe("mr_merged");
+      expect(logs.errors()).toContain(
+        "relay: lane issue #3 not closed project=42 mr=!12 (forbidden)",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("wakes the scaffolder split with the delivery's default branch on a kit::spec merge", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::spec"],
+      state: "merged",
+    }));
+    const { input, dispatched } = makeInput({ readMr });
+    const result = await dispatchAgentEvent(
+      mergeEvent(["kit::spec"], {
+        repo: { id: "42", path: "group/project", defaultBranch: "release" },
+        change: {
+          number: 12,
+          id: 7712,
+          title: "Ship it",
+          state: "merged",
+          labels: ["kit::spec"],
+        },
+      }),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched).toEqual([{
+      projectId: "42",
+      projectPath: "group/project",
+      mrIid: 12,
+      mrId: 7712,
+      role: "scaffolder",
+      mode: "split",
+      message: buildSplitModeMessage({
+        mode: "split",
+        mrIid: 12,
+        title: "Ship it",
+        defaultBranch: "release",
+      }),
+      reason: "mr_merged_spec",
+    }]);
+  });
+
+  it("wakes the scaffolder epic-split with the trigger-ref fallback and then main", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::epic"],
+      state: "merged",
+    }));
+    const fromEnv = makeInput({ readMr });
+    const epicEvent = mergeEvent(["kit::epic"], {
+      repo: { id: "42", path: "group/project" },
+      change: {
+        number: 12,
+        id: 7712,
+        title: "Auth epic",
+        state: "merged",
+        labels: ["kit::epic"],
+      },
+    });
+    expect(
+      await dispatchAgentEvent(epicEvent, {
+        ...fromEnv.input,
+        env: { KIT_TRIGGER_REF: "release" },
+      }),
+    ).toEqual({ dispatched: 1 });
+    expect(fromEnv.dispatched[0]?.message).toBe(
+      buildSplitModeMessage({
+        mode: "epic-split",
+        mrIid: 12,
+        title: "Auth epic",
+        defaultBranch: "release",
+      }),
+    );
+
+    const fromMain = makeInput({ readMr });
+    expect(
+      await dispatchAgentEvent(epicEvent, { ...fromMain.input, env: {} }),
+    ).toEqual({ dispatched: 1 });
+    expect(fromMain.dispatched[0]?.message).toBe(
+      buildSplitModeMessage({
+        mode: "epic-split",
+        mrIid: 12,
+        title: "Auth epic",
+        defaultBranch: "main",
+      }),
+    );
+  });
+
+  it("wipes only on a kit::docs merge", async () => {
+    const logs = spyLogs();
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::docs"],
+        state: "merged",
+      }));
+      const { input, dispatched } = makeInput({ readMr });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::docs"]),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched).toEqual([{
+        projectId: "42",
+        projectPath: "group/project",
+        mrIid: 12,
+        mrId: 7712,
+        role: "wipe",
+        mode: "wipe",
+        message: "",
+        reason: "mr_merged",
+      }]);
+      expect(logs.lines()).toContain(
+        "relay: mr merge wipe-only kit::docs project=42 mr=!12",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("wipes the session on another merge", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task"],
+      state: "merged",
+    }));
+    const { input, dispatched } = makeInput({ readMr });
+    const result = await dispatchAgentEvent(
+      mergeEvent(["kit::task"]),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched).toEqual([{
+      projectId: "42",
+      projectPath: "group/project",
+      mrIid: 12,
+      mrId: 7712,
+      role: "wipe",
+      mode: "wipe",
+      message: "",
+      reason: "mr_merged",
+    }]);
+  });
+
+  it("runs the refactor sweep after the wake and counts it", async () => {
+    const order: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      const line = String(args[0]);
+      order.push(`log:${line}`);
+    });
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::refactor"],
+        state: "merged",
+      }));
+      const readOpenJanitorMrs = vi.fn(async () => {
+        order.push("readOpenJanitorMrs");
+        return [];
+      });
+      const dispatch = vi.fn(async (work: AgentWork) => {
+        order.push(`dispatch:${work.role}:${work.reason}`);
+      });
+      const { input } = makeInput({
+        readMr,
+        readOpenJanitorMrs,
+        dispatch,
+        dispatchDeps: { client: sweepClient() },
+        env: MERGE_SWEEP_ENV,
+      });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::refactor"]),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 2 });
+      const entry =
+        "log:relay: mr project=42 mr=!12 action=merge labels=kit::refactor";
+      expect(order.filter((line) => line === entry)).toHaveLength(1);
+      expect(order[0]).toBe(entry);
+      expect(order.indexOf("dispatch:wipe:mr_merged")).toBeGreaterThan(0);
+      expect(order.indexOf("readOpenJanitorMrs")).toBeGreaterThan(
+        order.indexOf("dispatch:wipe:mr_merged"),
+      );
+      expect(order).toContain(
+        "log:relay: janitor sweep create project=42 mr=!12 session=sess-sweep",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("does not sweep on a non-refactor merge", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::task"],
+      state: "merged",
+    }));
+    const readOpenJanitorMrs = vi.fn(async () => []);
+    const { input } = makeInput({
+      readMr,
+      readOpenJanitorMrs,
+      dispatchDeps: { client: sweepClient() },
+      env: MERGE_SWEEP_ENV,
+    });
+    const result = await dispatchAgentEvent(
+      mergeEvent(["kit::task"]),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 1 });
+    expect(readOpenJanitorMrs).not.toHaveBeenCalled();
+  });
+
+  it("logs a failing sweep and contributes nothing to the dispatched count", async () => {
+    const logs = spyLogs();
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::refactor"],
+        state: "merged",
+      }));
+      const readOpenJanitorMrs = vi.fn(async () => {
+        throw new Error("gitlab down");
+      });
+      const { input } = makeInput({
+        readMr,
+        readOpenJanitorMrs,
+        dispatchDeps: { client: sweepClient() },
+        env: MERGE_SWEEP_ENV,
+      });
+      const result = await dispatchAgentEvent(
+        mergeEvent(["kit::refactor"]),
+        input,
+      );
+      expect(result).toEqual({ dispatched: 1 });
+      expect(logs.errors()).toContain(
+        "relay: janitor sweep failed project=42 mr=!12: gitlab down",
+      );
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("sweeps once per merged MR across handler instances and again for another MR", async () => {
+    const logs = spyLogs();
+    try {
+      const readMr = vi.fn(async () => ({
+        id: 7712,
+        labels: ["kit::refactor"],
+        state: "merged",
+      }));
+      const make = () =>
+        makeInput({
+          readMr,
+          readOpenJanitorMrs: vi.fn(async () => []),
+          dispatchDeps: { client: sweepClient() },
+          env: MERGE_SWEEP_ENV,
+        });
+      const first = make();
+      const second = make();
+      const other = make();
+      expect(
+        await dispatchAgentEvent(
+          mergeEvent(["kit::refactor"], {
+            change: {
+              number: 12,
+              id: 7712,
+              title: "Fix the thing",
+              state: "merged",
+              labels: ["kit::refactor"],
+            },
+          }),
+          first.input,
+        ),
+      ).toEqual({ dispatched: 2 });
+      expect(
+        await dispatchAgentEvent(
+          mergeEvent(["kit::refactor"], {
+            change: {
+              number: 12,
+              id: 7712,
+              title: "Fix the thing",
+              state: "merged",
+              labels: ["kit::refactor"],
+            },
+          }),
+          second.input,
+        ),
+      ).toEqual({ dispatched: 1 });
+      expect(logs.lines()).toContain(
+        "relay: janitor sweep skipped project=42 mr=!12 reason=already_ran",
+      );
+      expect(
+        await dispatchAgentEvent(
+          mergeEvent(["kit::refactor"], {
+            change: {
+              number: 13,
+              id: 7713,
+              title: "Another thing",
+              state: "merged",
+              labels: ["kit::refactor"],
+            },
+          }),
+          other.input,
+        ),
+      ).toEqual({ dispatched: 2 });
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("sweeps again after resetJanitorSweeps clears the set", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::refactor"],
+      state: "merged",
+    }));
+    const readOpenJanitorMrs = vi.fn(async () => []);
+    const make = () =>
+      makeInput({
+        readMr,
+        readOpenJanitorMrs,
+        dispatchDeps: { client: sweepClient() },
+        env: MERGE_SWEEP_ENV,
+      });
+    const first = make();
+    expect(
+      await dispatchAgentEvent(mergeEvent(["kit::refactor"]), first.input),
+    ).toEqual({ dispatched: 2 });
+    resetJanitorSweeps();
+    const second = make();
+    expect(
+      await dispatchAgentEvent(mergeEvent(["kit::refactor"]), second.input),
+    ).toEqual({ dispatched: 2 });
+    expect(readOpenJanitorMrs).toHaveBeenCalledTimes(2);
+  });
+
+  it("never sweeps without a runtime", async () => {
+    const readMr = vi.fn(async () => ({
+      id: 7712,
+      labels: ["kit::refactor"],
+      state: "merged",
+    }));
+    const readOpenJanitorMrs = vi.fn(async () => []);
+    const { input, dispatch } = makeInput({
+      readMr,
+      readOpenJanitorMrs,
+      dispatchDeps: null,
+      env: MERGE_SWEEP_ENV,
+    });
+    const result = await dispatchAgentEvent(
+      mergeEvent(["kit::refactor"]),
+      input,
+    );
+    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
     expect(dispatch).not.toHaveBeenCalled();
+    expect(readOpenJanitorMrs).not.toHaveBeenCalled();
   });
 });
 
