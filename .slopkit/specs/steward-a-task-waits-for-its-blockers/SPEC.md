@@ -1,6 +1,7 @@
 ---
 title: A task with an open blocker waits at draft until the blocker merges
 kind: spec
+mr_iid: 446
 ---
 # A task with an open blocker waits at draft until the blocker merges
 
