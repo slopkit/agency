@@ -12,6 +12,7 @@ import {
   createPushBranchTool,
   createSplitToPlansTool,
 } from "./gitlab-actions.ts";
+import { mergeOwner } from "../relay/pipeline-wake.ts";
 import { resolvePushBranch } from "./core/gitlab-actions.ts";
 import type { ToolContext } from "./types.ts";
 import type { GitLabClient } from "../gitlab/client.ts";
@@ -1293,6 +1294,32 @@ describe("mr_merge", () => {
     expect(result.output.merged).toBe(false);
     expect(result.output.reason).toBe("not_refactor_lane");
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [KIT.task, STATUS.deployApproved],
+    [KIT.epic, STATUS.deployApproved],
+    [KIT.spec, STATUS.deployApproved],
+    [KIT.refactor, STATUS.deployApproved],
+    [KIT.protector, STATUS.deployApproved],
+    [KIT.spec, KIT.protector, STATUS.deployApproved],
+    [KIT.docs, STATUS.approved],
+    [KIT.docs, STATUS.deployApproved],
+    [KIT.docs, KIT.preview, STATUS.deployApproved],
+  ].map((labels) => ({ labels, name: labels.join(" ") })))("accepts the role a green pipeline wakes: $name", async ({ labels }) => {
+    const role = mergeOwner(labels);
+    if (!role) throw new Error("nobody is woken to merge");
+    const gitlab = mergeGitlab();
+    const tool = createMergeTool(makeCtx({
+      role,
+      forge: gitLabForge(gitlab),
+      getCurrentLabels: async () => labels,
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.reason, role).toBeUndefined();
+    expect(result.output.merged).toBe(true);
   });
 });
 

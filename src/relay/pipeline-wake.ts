@@ -110,16 +110,24 @@ export type PipelineDecisionInput = {
  * Who may merge this MR once its pipeline settles, or null when nobody may yet.
  *
  * This is the merge gate's own lane: a `kit::docs` MR belongs to the documenter
- * at `status::approved` without `kit::preview`, or at `status::deploy-approved`,
- * and every other MR to the developer at deploy approval. The merge tool and
- * both pipeline outcomes read `docsMergeReady`, so a change to the docs merge
- * lane moves the merge gate and the green and red wakes together.
+ * at `status::approved` without `kit::preview`, or at `status::deploy-approved`.
+ * At deploy approval a `kit::refactor` belongs to the janitor, the guardian's
+ * `kit::spec` + `kit::protector` to the guardian, and every other MR to the
+ * developer. That includes a `kit::protector` fix without `kit::spec`: the gate
+ * refuses the guardian there, which is why this is not `greenOwner`. The merge
+ * tool and both pipeline outcomes read `docsMergeReady`, so a change to the docs
+ * merge lane moves the merge gate and the green and red wakes together.
  */
 export function mergeOwner(
   labels: string[],
 ): PipelineWakeRole | "documenter" | null {
   if (docsMergeReady(labels)) return "documenter";
-  return parseMrStatus(labels) === STATUS.deployApproved ? "developer" : null;
+  if (parseMrStatus(labels) !== STATUS.deployApproved) return null;
+  if (labels.includes(KIT.refactor)) return "janitor";
+  if (labels.includes(KIT.spec) && labels.includes(KIT.protector)) {
+    return "guardian";
+  }
+  return "developer";
 }
 
 export function decidePipelineWake(

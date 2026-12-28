@@ -297,8 +297,20 @@ describe("mergeOwner", () => {
 
   it("answers the developer at deploy approval, on any other kind", () => {
     expect(mergeOwner([KIT.task, STATUS.deployApproved])).toBe("developer");
-    expect(mergeOwner([KIT.refactor, STATUS.deployApproved])).toBe("developer");
     expect(mergeOwner([KIT.task, STATUS.ready])).toBeNull();
+  });
+
+  it("answers the janitor for a refactor at deploy approval", () => {
+    expect(mergeOwner([KIT.refactor, STATUS.deployApproved])).toBe("janitor");
+    expect(mergeOwner([KIT.refactor, STATUS.ready])).toBeNull();
+  });
+
+  it("answers the guardian for its protector spec only", () => {
+    expect(mergeOwner([KIT.spec, KIT.protector, STATUS.deployApproved]))
+      .toBe("guardian");
+    // The merge gate refuses the guardian on a protector MR that is no spec.
+    expect(mergeOwner([KIT.protector, STATUS.deployApproved])).toBe("developer");
+    expect(mergeOwner([KIT.spec, STATUS.deployApproved])).toBe("developer");
   });
 });
 

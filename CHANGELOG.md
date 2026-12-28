@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
+- A green pipeline on a deploy-approved merge request wakes the role that may merge it: the janitor on a `kit::refactor`, the guardian on its `kit::spec` + `kit::protector` spec. The relay woke the developer for both; on a refactor `mr_merge` refuses the developer, so that session was wasted, and the merge request waited for a person when the janitor had already stopped.
 - The tester's Hunt runs reach the hosted service. Its shell now has `HUNT_TOKEN` and `HUNT_SDK`: the session already held both, but Flue's shell passes on only the variables it is told to, so every `hunt upload` was skipped as "`HUNT_TOKEN` is not set". No other role's shell gets them.
 - A role wake that meets a runtime rollout is no longer lost. The relay gave up on a `503` after 25 seconds, while a rollout takes one to two minutes, and the merge request then waited until a person mentioned the role. It now sends the wake again for 3 to 7 minutes and posts "Dispatch to `<role>` failed" only when every try failed, or when the relay itself has to stop during the wait. A forge read that times out before the wake is tried again too.
 - The relay's "Dispatch to `<role>` failed" note no longer keeps that role from its next wake. It is posted as the role itself, so the loop guard read it as the role's own work and skipped wakes no person had caused.

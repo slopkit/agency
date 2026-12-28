@@ -3059,6 +3059,19 @@ describe("createRelayHandler — pipeline wakes", () => {
     expect(String(triggered[0]?.payload.message)).toContain("is green");
   });
 
+  it("wakes the janitor, not the developer, to merge a green refactor", async () => {
+    const { triggered } = await postHook(
+      pipelineEvent("success"),
+      pipelineDeps(
+        ["kit::refactor", "status::deploy-approved"],
+        [{ status: "success" }],
+      ),
+    );
+    expect(triggered).toHaveLength(1);
+    expect(triggered[0]?.sessionName).toBe("agency-42-12-janitor");
+    expect(String(triggered[0]?.payload.message)).toContain("mr_merge");
+  });
+
   it("does not wake on green before deploy-approval", async () => {
     const { triggered } = await postHook(
       pipelineEvent("success"),
