@@ -4,7 +4,16 @@
  * way, logins are lowercased, the waitlist and invites are keyed by account
  * id, and a tenant's runtimes go with it.
  */
-import { connectionProblem, loginKey, runtimeProblem, type InviteEntry, type TenantStore, type WaitlistEntry } from "./store.ts";
+import {
+  accountProblem,
+  connectionProblem,
+  installationProblem,
+  loginKey,
+  runtimeProblem,
+  type InviteEntry,
+  type TenantStore,
+  type WaitlistEntry,
+} from "./store.ts";
 import type { Tenant } from "./types.ts";
 
 export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, Tenant> } {
@@ -70,7 +79,7 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
     }),
     invite: run((e) => {
       const login = loginKey(e.login);
-      fail(Number.isSafeInteger(e.accountId) && e.accountId > 0 ? null : `account id ${JSON.stringify(e.accountId)} is not a positive integer`);
+      fail(accountProblem(e.accountId));
       const old = invites.get(e.accountId);
       const kept = e.runtime === undefined ? old?.runtime : e.runtime;
       invites.set(e.accountId, {
@@ -86,8 +95,8 @@ export function createMemoryTenantStore(): TenantStore & { tenants: Map<string, 
     invitedAccount: run((accountId) => invites.get(accountId) ?? null),
     putWaitlist: run((e) => {
       const login = loginKey(e.login);
-      fail(Number.isSafeInteger(e.installationId) && e.installationId > 0 ? null : `installation id ${JSON.stringify(e.installationId)} is not a positive integer`);
-      fail(Number.isSafeInteger(e.accountId) && e.accountId > 0 ? null : `account id ${JSON.stringify(e.accountId)} is not a positive integer`);
+      fail(installationProblem(e.installationId));
+      fail(accountProblem(e.accountId));
       const old = waitlist.get(e.accountId);
       waitlist.set(e.accountId, {
         ...old,

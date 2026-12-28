@@ -29,6 +29,7 @@ describe("createMemoryTenantStore", () => {
     expect(await store.uninvite(8)).toBe(true);
     expect(await store.invitedAccount(7)).not.toBeNull();
     await expect(store.invite({ accountId: 0, login: "acme" })).rejects.toThrow(/account id/);
+    await expect(store.putWaitlist({ login: "acme", installationId: 0, accountId: 1 })).rejects.toThrow(/installation id/);
   });
 
   it("keys the waitlist by account id: a reclaimed login gets its own row", async () => {
