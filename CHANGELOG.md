@@ -116,6 +116,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
+- `publish-agents` publishes every role under both tags with one `rig publish` call, not 22 in a row. The workspace is evaluated once and the images are published in parallel. The summary line now counts images: `published=`, `failed=` and `unchanged=` replace `failed_calls=`, `attempted=` and `skipped=`.
 - Agents write shorter merge request descriptions and comments. The planning block gives the outcome, the problem and what changes, and links the plan file for the rest; a comment carries a verdict, findings or a decision, not a list of what was checked and found fine. `mr_update_description` no longer requires an `## Acceptance criteria` section in the planning block, and the execution block has `## Not covered by tests` in place of `## Proof`.
 - The guardian keeps one open lane per project. While a `kit::protector` MR is open, or an epic or task split from a guardian spec has not closed, the daily `kit:guardian-review` run starts no session (it prints `guardian-daily skipped lane=!<iid>`) and `mr_open_draft` refuses the guardian's next spec. Before, it opened and merged a new spec every day while the last one's tasks were still in review.
 

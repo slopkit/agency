@@ -227,9 +227,6 @@ flake-checks:
   - scripts/assert-publish-freshness.ts
   # The fleet inventory both the publisher's repair and the read-back share.
   - scripts/fleet-inventory.ts
-  # The refusal decision the publisher asks between calls: a shape it stops on
-  # is a change to the publish contract, so the dry run belongs on it.
-  - scripts/publish-shape.ts
   # The dry run's failure decision, which names the role directory, the
   # catalog attribute and the evaluator's words on a red trace.
   - scripts/publish-dry-run.ts
@@ -239,11 +236,8 @@ flake-checks:
     - nix
   stage: publish
   interruptible: false
-  # Ten roles × two tags is twenty named publishes where the four-call version
-  # published with one `--all` and one exception. The project default (1h) is
-  # the budget the four-call version needed, so the loop gets its own. This is
-  # the outer backstop for a run where several calls wedge; the script bounds
-  # each `rig` call below it so one wedge ends in a named line instead.
+  # The outer backstop. The script bounds each `rig` call below it, so a wedge
+  # ends in a named line instead, and those bounds together fit in two hours.
   timeout: 2h
   script:
     - chmod +x scripts/ci-publish-agents.sh
@@ -289,9 +283,8 @@ npm-publish:
 # nixpkgs chromium is a ~213 MB NAR and a ~1.8 GB closure. `flake.nix` computes
 # this layer's root — and `agent-browser`'s, which composes it — from the local
 # module, so the package comes from the binary cache instead of a source build;
-# what remains is the upload, and a role publish that must upload it competes
-# with eleven sibling layer uploads for one 900 s budget and trips it before any
-# tag is written. A layer publish by name gives that upload a job of its own and
+# what remains is the upload, which can outlast the publish of every role. A layer
+# publish by name gives that upload a job of its own and
 # a budget sized for one cold closure; once its NARs are in the repo cache each
 # role publish finds the layer card unchanged and leaves it alone. Gated on
 # chromium's own inputs, so a push that cannot move the layer costs nothing.
@@ -305,9 +298,9 @@ publish-chromium:
   resource_group: kit-publish
   timeout: 3h
   variables:
-    # One cold closure per tag call, well under the 3h backstop. The warm path
-    # is a card read and a skip.
-    KIT_PUBLISH_ROLE_BUDGET: "4800"
+    # One cold closure, well under the 3h backstop. The warm path is a card read
+    # and a skip.
+    KIT_PUBLISH_BUDGET: "4800"
   needs:
     - job: test-node
       optional: true
@@ -329,7 +322,6 @@ publish-chromium:
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
         - scripts/fleet-inventory.ts
-        - scripts/publish-shape.ts
 
 # Merge request: build one image, publish no tag, read nothing back. A plan-only
 # MR (`.slopkit/plans`, docs) does not build or push agent images.
