@@ -530,6 +530,19 @@ publish no longer read the same at the top of the trace.
 `scripts/ci-publish-agents.sh --print-refs` prints the refs a run would write, one per line, before
 it downloads a CLI or reads a credential: the offline way to see the shape a publish sends.
 
+## A publish that a later merge cancels
+
+The publish jobs run on a push to `main` that changed their inputs. A docs merge a few minutes after an
+image merge used to cancel the running pipeline, publish included, and started no publish of its own:
+the images stayed unpublished until the next image change. A push to `main` now cancels nothing
+(`auto_cancel` in `.gitlab-ci.yml`).
+
+Both publish jobs hold the resource group `kit-publish`. Its process mode is `oldest_first`, so when
+two pipelines overlap the older one publishes first and `latest` ends at the newer push. The mode is
+kept in GitLab, not in this repository; read it with
+`glab api projects/slopkit%2Fagency/resource_groups/kit-publish`. A person who retries the publish job
+of an old pipeline still moves `latest` back to that revision.
+
 ## A publish that outlives its budget
 
 `publish-agents` writes every role under both tags with one `rig publish` call: the CLI evaluates
