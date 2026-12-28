@@ -237,8 +237,8 @@
     );
 
     resources = {
-      cpu = "50m";
-      memory = "128Mi";
+      cpu = "500m";
+      memory = "384Mi";
     };
 
     replicas = 1;
