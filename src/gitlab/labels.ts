@@ -130,6 +130,18 @@ export function parseMrStatus(labels: string[]): MrStatus | null {
 }
 
 /**
+ * Whether a `kit::docs` MR is in the documenter's merge window: deploy
+ * approval, or approval without a preview environment. The merge tool and the
+ * pipeline wake read this same window.
+ */
+export function docsMergeReady(labels: string[]): boolean {
+  if (!labels.includes(KIT.docs)) return false;
+  const status = parseMrStatus(labels);
+  return status === STATUS.deployApproved ||
+    (status === STATUS.approved && !labels.includes(KIT.preview));
+}
+
+/**
  * Whether a label names a status, matched on the `status::` prefix.
  *
  * Deliberately not a membership test against `STATUS` (or `ROUND_STATUSES`):

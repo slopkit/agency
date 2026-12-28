@@ -14,7 +14,7 @@
  * Everything else is noise. The module is pure so the rules are testable
  * without a GitLab or a runtime.
  */
-import { KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
+import { docsMergeReady, KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
 export type PipelineWakeRole = "developer" | "janitor" | "guardian";
@@ -111,19 +111,15 @@ export type PipelineDecisionInput = {
  *
  * This is the merge gate's own lane: a `kit::docs` MR belongs to the documenter
  * at `status::approved` without `kit::preview`, or at `status::deploy-approved`,
- * and every other MR to the developer at deploy approval. Both pipeline
- * outcomes read this one rule, so a change to the docs merge lane moves the
- * green and the red wake together.
+ * and every other MR to the developer at deploy approval. The merge tool and
+ * both pipeline outcomes read `docsMergeReady`, so a change to the docs merge
+ * lane moves the merge gate and the green and red wakes together.
  */
 export function mergeOwner(
   labels: string[],
 ): PipelineWakeRole | "documenter" | null {
-  const status = parseMrStatus(labels);
-  const docsMerge = labels.includes(KIT.docs) &&
-    (status === STATUS.deployApproved ||
-      (status === STATUS.approved && !labels.includes(KIT.preview)));
-  if (docsMerge) return "documenter";
-  return status === STATUS.deployApproved ? "developer" : null;
+  if (docsMergeReady(labels)) return "documenter";
+  return parseMrStatus(labels) === STATUS.deployApproved ? "developer" : null;
 }
 
 export function decidePipelineWake(

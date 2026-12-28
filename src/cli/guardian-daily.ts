@@ -9,9 +9,8 @@ import { guardianCreateEnv } from "../runtime/guardian-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
-  dispatchExitCode,
   dispatchLine,
-  reportDispatchError,
+  runDailyEntrypoint,
   type DailySessionClient,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
@@ -109,13 +108,6 @@ export async function runGuardianDaily(
   return dispatchLine(result);
 }
 
-async function main(): Promise<void> {
-  console.log(await runGuardianDaily(process.env));
-}
-
 if (import.meta.main) {
-  main().catch((err) => {
-    reportDispatchError(err);
-    process.exit(dispatchExitCode(err));
-  });
+  void runDailyEntrypoint(() => runGuardianDaily(process.env));
 }

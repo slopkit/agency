@@ -71,6 +71,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
+| Whether a `kit::docs` MR is in the documenter's merge window | `src/gitlab/labels.ts` — `docsMergeReady` | Review |
 | What counts as a `bot-*` identity | `src/agents/identities.ts` — `isAgentUsername` | Review |
 | What counts as a machine account rather than a person | `src/agents/machine-username.ts` — `MACHINE_USERNAME`, `MACHINE_USERNAME_SOURCE`, `RELAY_USERNAME` | Review |
 | The forge username a role acts as | `src/agents/role-username.ts` — `agentUsernameForRole` | Review |
@@ -85,6 +86,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
 | The run a daily lane reads off its CI job | `src/runtime/daily-session.ts` — `ciRunFromEnv` | Review |
+| A daily lane's CLI entrypoint and failure exit | `src/runtime/daily-session.ts` — `runDailyEntrypoint` | Review |
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |

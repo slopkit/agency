@@ -32,9 +32,8 @@ import { assertRoleToken } from "../runtime/role-env.ts";
 import {
   ciRunFromEnv,
   dispatchDailySession,
-  dispatchExitCode,
   dispatchLine,
-  reportDispatchError,
+  runDailyEntrypoint,
   type DailySessionClient,
   type DailySessionResult,
 } from "../runtime/daily-session.ts";
@@ -257,13 +256,6 @@ export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string
   return dispatchLine(result);
 }
 
-async function main(): Promise<void> {
-  console.log(await runDocumenterSweep(process.env));
-}
-
 if (import.meta.main) {
-  main().catch((err) => {
-    reportDispatchError(err);
-    process.exit(dispatchExitCode(err));
-  });
+  void runDailyEntrypoint(() => runDocumenterSweep(process.env));
 }
