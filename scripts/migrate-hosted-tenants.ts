@@ -27,6 +27,7 @@
  * delete on `secret/metadata/tenant/…`, and read on the runtimes' admin tokens.
  */
 import { Pool } from "pg";
+import { errorMessage } from "../src/errors.ts";
 import { appJwt, mintInstallationToken, type GitHubAppCredentials } from "../src/github/app-auth.ts";
 import { githubPages, githubRequest } from "../src/github/http.ts";
 import { hostedAppFromEnv, hostedRuntimesFromEnv, type HostedApp } from "../src/tenants/hosted.ts";
@@ -113,7 +114,7 @@ export async function accountFacts(
         facts.set(installation.account.id, { createdAt: body.created_at });
       }
     } catch (error) {
-      console.error(`account ${installation.account.id}: ${(error as Error).message}`);
+      console.error(`account ${installation.account.id}: ${errorMessage(error)}`);
     }
   }
   return facts;
@@ -351,7 +352,7 @@ async function main(argv: string[]): Promise<number> {
 
 if (import.meta.main) {
   main(process.argv.slice(2)).then((code) => process.exit(code), (error) => {
-    console.error((error as Error).message);
+    console.error(errorMessage(error));
     process.exit(2);
   });
 }

@@ -1,0 +1,5 @@
+// Hunt Snapshot v1
+
+exports[`A memory repo lookup refused with a non-Error value is logged as that value › failed memory repo lookup log`] = `
+relay: connection acme-gh: memory repo lookup for acme failed: gateway said no
+`;
