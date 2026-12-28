@@ -31,6 +31,8 @@ type ConsoleState = {
   consoleUrl?: string;
   sessionId?: string;
   answer?: { status: number; body: unknown };
+  failTaskReadStatus?: number;
+  errorLogs?: string[];
 };
 
 const PROJECT_ID = 8;
@@ -46,6 +48,9 @@ async function gitlabServer(
 ): Promise<{ url: string; close: () => Promise<void> }> {
   return await listen((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (s.failTaskReadStatus) {
+      return json(res, s.failTaskReadStatus, { message: "forge down" });
+    }
     if (req.method === "GET" && url.pathname === GITLAB_BASE) {
       return json(res, 200, {
         id: 900,
@@ -124,6 +129,13 @@ Given("a console task on a GitLab project", async (ctx: Context) => {
 });
 
 Given(
+  "GitLab refuses the task read with status {int}",
+  (ctx: Context, status: number) => {
+    state(ctx).failTaskReadStatus = status;
+  },
+);
+
+Given(
   "a note on the task by {string}",
   (ctx: Context, username: string) => {
     const s = state(ctx);
@@ -140,13 +152,58 @@ Given(
 
 When("the owner opens the task in the console", async (ctx: Context) => {
   const s = state(ctx);
-  const res = await fetch(
-    `${String(s.consoleUrl)}/api/task?projectId=${PROJECT_ID}&iid=${MR_IID}`,
-    { headers: { cookie: `kit_console=${String(s.sessionId)}` } },
-  );
-  const body = await res.json().catch(() => null) as unknown;
-  s.answer = { status: res.status, body };
+  const logs: string[] = [];
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    logs.push(args.map((arg) => String(arg)).join(" "));
+  };
+  try {
+    const res = await fetch(
+      `${String(s.consoleUrl)}/api/task?projectId=${PROJECT_ID}&iid=${MR_IID}`,
+      { headers: { cookie: `kit_console=${String(s.sessionId)}` } },
+    );
+    const body = await res.json().catch(() => null) as unknown;
+    s.answer = { status: res.status, body };
+  } finally {
+    console.error = originalError;
+  }
+  s.errorLogs = logs;
 });
+
+Then("the console answers the forge read failure", (ctx: Context) => {
+  const s = state(ctx);
+  assert.equal(
+    s.answer?.status,
+    502,
+    `expected a forge read failure, got ${JSON.stringify(s.answer)}`,
+  );
+  const body = s.answer?.body as { error?: string } | null;
+  assert.equal(body?.error, "forge read failed");
+});
+
+Then(
+  "the console logs the failed task read without the error class prefix",
+  async (ctx: Context) => {
+    const s = state(ctx);
+    const logs = s.errorLogs ?? [];
+    const line = logs.find((entry) =>
+      entry.startsWith("relay: console task failed: ")
+    );
+    assert.ok(
+      line,
+      `expected a failed task log line, got ${JSON.stringify(logs)}`,
+    );
+    await ctx.expect(line).toMatchSnapshot("failed read log");
+    assert.ok(
+      line.includes("get MR !55: 500 "),
+      `expected the forge failure after the label, got: ${line}`,
+    );
+    assert.ok(
+      !line.includes("GitLabRequestError:") && !line.includes("Error: "),
+      `the log line must not carry the error class prefix: ${line}`,
+    );
+  },
+);
 
 type TaskViewShape = {
   conversation?: Array<{ username?: string; role?: string; agent?: boolean }>;

@@ -1,0 +1,5 @@
+// Hunt Snapshot v1
+
+exports[`A failed branch lookup is named without the error class › failed lookup line`] = `
+failed     .slopkit/plans/tasks/demo/plan.md  (list MRs for branch plan/demo: list MRs for branch plan/demo: 500 {"message":"forge down"})
+`;
