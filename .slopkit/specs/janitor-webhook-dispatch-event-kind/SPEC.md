@@ -57,9 +57,9 @@ webhook suite remains the behavior pin.
 
 - Size: medium
 - Shape: single-epic
-- Rationale: one 576-line dispatch body split by event kind, with characterization
-  tests already present and each kind reviewable on its own. The epic plan
-  decides the task split.
+- Rationale: one 576-line dispatch body split by event kind, with the existing
+  webhook suite pinning behavior and each kind reviewable on its own. The epic
+  plan decides the task split.
 
 ## User Stories
 
