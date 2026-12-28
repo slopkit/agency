@@ -1,7 +1,6 @@
 ---
 title: Agent webhook dispatch reads as one handler per event kind
 kind: spec
-mr_iid: 428
 ---
 # Agent webhook dispatch reads as one handler per event kind
 
