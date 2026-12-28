@@ -4,7 +4,6 @@ import {
   memberGrants,
   memberRoles,
   OWNER,
-  setApiFetch,
 } from "./ensure-agent-members.ts";
 import {
   AGENT_IDENTITIES,
@@ -89,7 +88,7 @@ describe("ensureProjectMember", () => {
 
   function stub(handler: (method: string) => Response): void {
     calls = [];
-    setApiFetch((async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (url: string, init?: RequestInit) => {
       const method = init?.method ?? "GET";
       calls.push({ method, url: String(url) });
       return handler(method);
@@ -97,7 +96,7 @@ describe("ensureProjectMember", () => {
   }
 
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
@@ -158,13 +157,13 @@ describe("ensureProjectMember", () => {
 
 describe("the credential a member write carries", () => {
   afterEach(() => {
-    setApiFetch((...args) => fetch(...args));
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
   it("uses the shared rule at call time, not a copy taken at import", async () => {
     const seen: string[] = [];
-    setApiFetch((async (_url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", (async (_url: string, init?: RequestInit) => {
       const headers = init?.headers as Record<string, string>;
       seen.push(headers["PRIVATE-TOKEN"] ?? "");
       return new Response(JSON.stringify({ access_level: OWNER }), {

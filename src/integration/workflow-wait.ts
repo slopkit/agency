@@ -8,10 +8,6 @@ import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
 import { sleep as defaultSleep } from "../util/timeout.ts";
 
-export function agentUsername(role: string): string {
-  return agentUsernameForRole(role);
-}
-
 export type NoteLike = {
   /**
    * GitLab's note id. A wait snapshots it, so a note written before the wait
@@ -35,7 +31,7 @@ export function noteAfter<T extends NoteLike>(
 
 export function isAgentNote(note: NoteLike, role: string): boolean {
   if (note.system) return false;
-  return note.author?.username === agentUsername(role);
+  return note.author?.username === agentUsernameForRole(role);
 }
 
 /**
@@ -59,7 +55,7 @@ export type CommitLike = {
 };
 
 export function commitFromAgentRole(commit: CommitLike, role: string): boolean {
-  const user = agentUsername(role).toLowerCase();
+  const user = agentUsernameForRole(role).toLowerCase();
   const fields = [
     commit.author_name,
     commit.author_email,

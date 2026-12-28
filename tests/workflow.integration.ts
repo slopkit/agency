@@ -32,6 +32,7 @@ import {
   withRetry,
 } from "../src/gitlab/retry.ts";
 import { parseFrontmatter, serializeFrontmatter } from "../src/sync/frontmatter.ts";
+import { agentUsernameForRole } from "../src/agents/role-username.ts";
 import { agencySessionName } from "../src/runtime/session.ts";
 import {
   didWork,
@@ -42,7 +43,6 @@ import {
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentReportNote,
-  agentUsername,
   labelsIncludeAny,
   pickSplitChildMr,
   missingNamespaceMessage,
@@ -653,7 +653,7 @@ type StaleImageFinding = {
  * failure. Any other role's question is a genuine block on either ref.
  */
 function questionFromPreviousImages(question: QuestionFinding): boolean {
-  return question.asker === agentUsername("planner") &&
+  return question.asker === agentUsernameForRole("planner") &&
     process.env.CI_PIPELINE_SOURCE === "merge_request_event";
 }
 

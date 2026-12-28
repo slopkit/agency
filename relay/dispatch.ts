@@ -35,6 +35,7 @@ import {
 import { classifyProviderRefusal } from "../src/runtime/provider-refusal.ts";
 import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
+import { roleAgentName } from "../src/runtime/rig-tokens.ts";
 import { mintOperatorControlToken, refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 
 /** `mintOperatorControlToken` for operator session `session`. */
@@ -191,11 +192,6 @@ function stewardCreateSettings(work: AgentWork, env: NodeJS.ProcessEnv) {
 
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
-}
-
-/** Leaf agent name for the trigger route (`:agent` path segment). */
-export function agencyLeaf(role: string): string {
-  return `agency-${role}`;
 }
 
 export type DispatchDeps = {
@@ -894,7 +890,7 @@ async function triggerWork(
     ...(deps.env ? { env: deps.env } : {}),
   });
   const input: TriggerInput = {
-    agent: agencyLeaf(work.role),
+    agent: roleAgentName(work.role),
     sessionName: name,
     payload,
     ...(env ? { env } : {}),

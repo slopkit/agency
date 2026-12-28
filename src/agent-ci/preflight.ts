@@ -117,10 +117,6 @@ export type PreflightDecision =
 
 const MR_NOTES_PROMPT_MAX = 50;
 
-export function agentRoleUsername(role: string): string {
-  return agentUsernameForRole(role);
-}
-
 export function isBotUser(
   user?: { username?: string; bot?: boolean } | null,
 ): boolean {
@@ -328,7 +324,7 @@ export function buildAgentMessage(args: {
   );
   if (args.priorSuccessAt) {
     lines.push(
-      `- Re-run: previous @${agentRoleUsername(args.role)} note at ${args.priorSuccessAt}` +
+      `- Re-run: previous @${agentUsernameForRole(args.role)} note at ${args.priorSuccessAt}` +
         (args.priorNoteId ? ` (note #${args.priorNoteId})` : "") +
         `. ${rerunReason(args)} — continue from that; do not redo discovery already reflected below.`,
     );
@@ -405,7 +401,7 @@ function rerunReason(args: {
 }): string {
   if (args.requestedByOperator) {
     return "The operator asked for this run by mentioning " +
-      `@${agentRoleUsername(args.role)} on this MR`;
+      `@${agentUsernameForRole(args.role)} on this MR`;
   }
   if (args.pipelineResult) return "A pipeline result arrived since then";
   if (args.redrive) {

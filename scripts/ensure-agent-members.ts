@@ -82,17 +82,10 @@ function call() {
   };
 }
 
-/** Test seam: one fetch for every API call, so a test can stub the instance. */
-let apiFetch: typeof fetch = (...args) => fetch(...args);
-export function setApiFetch(fn: typeof fetch): void {
-  apiFetch = fn;
-}
-
 async function findUserId(username: string): Promise<number | null> {
   const res = await gitlabFetch({
     ...call(),
     path: `/users?username=${encodeURIComponent(username)}`,
-    fetchFn: apiFetch,
   });
   if (!res.ok) throw new Error(`users ${username}: ${res.status}`);
   const list = await res.json() as Array<{ id: number; username: string }>;
@@ -108,7 +101,6 @@ async function effectiveAccess(userId: number): Promise<number | null> {
   const res = await gitlabFetch({
     ...call(),
     path: `/projects/${encodeURIComponent(project)}/members/all/${userId}`,
-    fetchFn: apiFetch,
   });
   if (!res.ok) return null;
   const body = await res.json() as { access_level?: number };
@@ -159,7 +151,6 @@ export async function ensureProjectMember(
     path,
     method: "POST",
     body: { user_id: userId, access_level: accessLevel },
-    fetchFn: apiFetch,
   });
   const text = await res.text();
   if (res.status === 201) {
@@ -175,7 +166,6 @@ export async function ensureProjectMember(
       path: `${path}/${userId}`,
       method: "PUT",
       body: { access_level: accessLevel },
-      fetchFn: apiFetch,
     });
     const putText = await put.text();
     if (put.ok) {
