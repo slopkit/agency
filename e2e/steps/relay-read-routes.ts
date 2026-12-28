@@ -128,25 +128,132 @@ After(async (ctx: Context) => {
   if (current.child && !current.child.killed) current.child.kill("SIGKILL");
 });
 
+function cleanRelayEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KIT_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
+    RIG_RUNTIME_TOKEN: RUNTIME_TOKEN,
+    RIG_RUNTIME_URL: "https://rig.example",
+  };
+  // No database and no stored connections carried in from the shell.
+  delete env.DATABASE_URL;
+  delete env.FLUE_DATABASE_URL;
+  delete env.KIT_HOSTED;
+  delete env.KIT_RELAY_SCHEDULER;
+  delete env.KIT_MEMORY_BACKEND;
+  delete env.KIT_MEMORY_LAYER_GROUPS;
+  return env;
+}
+
 Given(
   "a relay started with its webhook token and runtime token",
   async (ctx: Context) => {
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      KIT_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
-      RIG_RUNTIME_TOKEN: RUNTIME_TOKEN,
-      RIG_RUNTIME_URL: "https://rig.example",
-    };
-    // Keep the relay in its plain env-tenant, in-memory shape: no database,
-    // no hosted mode, no stored connections carried in from the shell.
-    delete env.DATABASE_URL;
-    delete env.FLUE_DATABASE_URL;
-    delete env.KIT_HOSTED;
-    delete env.KIT_RELAY_SCHEDULER;
-    delete env.KIT_MEMORY_BACKEND;
-    delete env.KIT_MEMORY_LAYER_GROUPS;
-    const { child, base } = await startRelay(env);
+    // Keep the relay in its plain env-tenant, in-memory shape.
+    const { child, base } = await startRelay(cleanRelayEnv());
     ctx.state = { child, base } as unknown as Record<string, unknown>;
+  },
+);
+
+Given(
+  "a hosted relay started with its webhook token and runtime token",
+  async (ctx: Context) => {
+    // Hosted mode without a database or an App configured: the closed paths
+    // and the App route still answer, and no account route is built.
+    const { child, base } = await startRelay({
+      ...cleanRelayEnv(),
+      KIT_HOSTED: "1",
+    });
+    ctx.state = { child, base } as unknown as Record<string, unknown>;
+  },
+);
+
+When(
+  "a client asks a hosted relay for its closed paths, the App hook, health and an unclaimed account route",
+  async (ctx: Context) => {
+    const s = state(ctx);
+    const base = s.base as string;
+    const paths: Array<[string, string, string]> = [
+      ["hooksGitlab", "POST", "/hooks/gitlab"],
+      ["hooksGithub", "POST", "/hooks/github"],
+      ["debug", "GET", "/debug"],
+      ["state", "GET", "/api/state"],
+      ["events", "GET", "/api/events"],
+      ["redrive", "POST", "/api/redrive"],
+      ["operator", "GET", "/api/operator/env"],
+    ];
+    const answers: Record<string, Answer> = {};
+    for (const [key, method, url] of paths) {
+      answers[key] = await ask(base, method, url);
+    }
+    answers.closedTrailing = await ask(base, "GET", "/debug/");
+    answers.appGet = await ask(base, "GET", "/hooks/github/app");
+    answers.appPost = await ask(base, "POST", "/hooks/github/app");
+    answers.appTrailing = await ask(base, "POST", "/hooks/github/app/");
+    answers.hostedAccount = await ask(base, "GET", "/api/hosted/me");
+    answers.health = await ask(base, "GET", "/health");
+    s.answers = answers;
+  },
+);
+
+Then(
+  "each closed path answers not found without a content type",
+  (ctx: Context) => {
+    const answers = state(ctx).answers!;
+    for (const key of [
+      "hooksGitlab",
+      "hooksGithub",
+      "debug",
+      "state",
+      "events",
+      "redrive",
+      "operator",
+      "closedTrailing",
+    ]) {
+      const answer = answers[key];
+      assert.equal(answer.status, 404, key);
+      assert.equal(answer.body, "not found", key);
+      assert.equal(answer.headers["content-type"], undefined, key);
+    }
+  },
+);
+
+Then(
+  "a non-POST App hook answers not found without a content type",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.appGet;
+    assert.equal(answer.status, 404);
+    assert.equal(answer.body, "not found");
+    assert.equal(answer.headers["content-type"], undefined);
+  },
+);
+
+Then(
+  "an unconfigured App hook delivery answers connection unavailable as plain text",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.appPost;
+    assert.equal(answer.status, 503);
+    assert.equal(answer.body, "connection unavailable");
+    assert.equal(answer.headers["content-type"], "text/plain");
+  },
+);
+
+Then(
+  "the App hook with a trailing slash falls through to not found without a content type",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.appTrailing;
+    assert.equal(answer.status, 404);
+    assert.equal(answer.body, "not found");
+    assert.equal(answer.headers["content-type"], undefined);
+  },
+);
+
+Then(
+  "an account route without a store falls through to not found without a content type",
+  (ctx: Context) => {
+    const answer = state(ctx).answers!.hostedAccount;
+    assert.equal(answer.status, 404);
+    assert.equal(answer.body, "not found");
+    assert.equal(answer.headers["content-type"], undefined);
   },
 );
 
