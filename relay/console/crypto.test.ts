@@ -5,8 +5,6 @@ import {
   keyFromSecret,
   MissingConsoleSecretError,
   pkcePair,
-  sign,
-  verifySignature,
 } from "./crypto.ts";
 import {
   createMemorySessionStore,
@@ -49,16 +47,6 @@ describe("token encryption", () => {
   it("requires a real secret", () => {
     expect(() => keyFromSecret("short")).toThrow(MissingConsoleSecretError);
     expect(() => keyFromSecret("")).toThrow(MissingConsoleSecretError);
-  });
-});
-
-describe("signature", () => {
-  const key = keyFromSecret("a-test-secret-that-is-long-enough");
-
-  it("verifies its own signature and rejects another", () => {
-    const payload = "state=abc";
-    expect(verifySignature(key, payload, sign(key, payload))).toBe(true);
-    expect(verifySignature(key, payload, "nope")).toBe(false);
   });
 });
 

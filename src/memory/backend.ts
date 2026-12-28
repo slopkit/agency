@@ -15,12 +15,13 @@
  * (`MemorySystem`, below).
  */
 import { commaListIncludes, projectListIncludes } from "../util/comma-list.ts";
+import { forgeKindFromEnv } from "../forge/from-env.ts";
 
 export type MemoryBackend = "builtin" | "layer";
 
 /** True when the session's forge is GitHub (`KIT_FORGE=github`). */
 export function memoryOnGitHub(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.KIT_FORGE?.trim().toLowerCase() === "github";
+  return forgeKindFromEnv(env) === "github";
 }
 
 /**
