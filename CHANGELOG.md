@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A merge no longer drops the image publish of the merge before it. A push to `main` cancelled the running `main` pipeline, and when it changed no image inputs itself, nothing published the images of the cancelled one until the next image change. A push to `main` now lets earlier pipelines finish, and their publishes run oldest first.
 - A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
 - The tester's Hunt runs reach the hosted service. Its shell now has `HUNT_TOKEN` and `HUNT_SDK`: the session already held both, but Flue's shell passes on only the variables it is told to, so every `hunt upload` was skipped as "`HUNT_TOKEN` is not set". No other role's shell gets them.
 - A role wake that meets a runtime rollout is no longer lost. The relay gave up on a `503` after 25 seconds, while a rollout takes one to two minutes, and the merge request then waited until a person mentioned the role. It now sends the wake again for 3 to 7 minutes and posts "Dispatch to `<role>` failed" only when every try failed, or when the relay itself has to stop during the wait. A forge read that times out before the wake is tried again too.
