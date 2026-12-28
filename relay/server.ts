@@ -62,12 +62,6 @@ import { gitlabFetch } from "../src/gitlab/http.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import type { Subscription } from "../src/subscriptions/types.ts";
 import {
-  ciWakeMessage,
-  decidePipelineWake,
-  leadingFailures,
-} from "../src/relay/pipeline-wake.ts";
-import {
-  dispatchAgentWork,
   resolveCloneFromEnv,
   transcriptReaderFromEnv,
   type DispatchDeps,
@@ -83,8 +77,6 @@ import {
   type RelayObservability,
 } from "./observability.ts";
 import {
-  MISSING_RUNTIME,
-  ciCapKey,
   ciCapNotified,
   defaultEnsureWebhook,
   defaultPostRelayNote,
@@ -106,6 +98,11 @@ import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
 import { createConnectionHandlers } from "./connection-handlers.ts";
 import { sendBody } from "./reply.ts";
 import { abandonWaitingWakes } from "./runtime-wait.ts";
+import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
+import {
+  createDispatchClosure,
+  missingRuntime,
+} from "./agent-dispatch/shared.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createHostedAccountHandler } from "./routes/hosted-account.ts";
 import { createHostedAppHandler } from "./routes/hosted-app.ts";
@@ -968,6 +965,7 @@ export function createRelayHandler(
         labelSettleMs: deps.labelSettleMs ?? LABEL_SETTLE_MS,
         openIssueLane,
         closeIssueLane,
+        ciCapNotified,
       });
     },
   });
@@ -1007,10 +1005,6 @@ export function createRelayHandler(
       if (await route(req, res, url)) return;
     }
   };
-}
-
-function missingRuntime(): AgentHandleResult {
-  return { dispatched: 0, error: MISSING_RUNTIME };
 }
 
 /** GitHub's per-label deliveries; GitLab sends one update with every label. */
@@ -1300,29 +1294,18 @@ async function handleAgentWebhook(
     labelSettleMs?: number;
     openIssueLane?: NonNullable<RelayDeps["openIssueLane"]>;
     closeIssueLane?: NonNullable<RelayDeps["closeIssueLane"]>;
+    /**
+     * Merge requests whose consecutive-failure cap wake was already
+     * delivered; `createRelayHandler` passes the process-lifetime set.
+     */
+    ciCapNotified: Set<string>;
   },
 ): Promise<AgentHandleResult> {
-  const run = (work: AgentWork) => {
-    if (!ctx.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
-    // Enrich, do not re-dispatch: a subscribed MR that has an agent-facing
-    // dispatch (a label-flip wake) carries the subscription line in that same
-    // message. Mechanical runs are deliberately left alone — the scaffolder
-    // split prompt is a scripted instruction where "decide whether to act"
-    // invites deliberation, and `wipe` has no message at all.
-    const enrich = ctx.subscriptionLine && work.mode === "agent" &&
-      work.message;
-    const message = enrich
-      ? `${ctx.subscriptionLine}\n\n${work.message}`
-      : work.message;
-    return dispatchAgentWork(
-      {
-        ...work,
-        message,
-        projectPath: work.projectPath ?? ctx.projectPath,
-      },
-      ctx.dispatchDeps,
-    );
-  };
+  const run = createDispatchClosure({
+    dispatchDeps: ctx.dispatchDeps,
+    projectPath: ctx.projectPath,
+    subscriptionLine: ctx.subscriptionLine,
+  });
 
   if (event.kind === "note") {
     const user = event.actor;
@@ -1487,53 +1470,7 @@ async function handleAgentWebhook(
   }
 
   if (event.kind === "ci") {
-    const mrIid = event.changeNumber;
-    const status = event.status;
-    if (!mrIid || !status) return null;
-    if (!ctx.apiToken) return null;
-    if (!ctx.dispatchDeps) return missingRuntime();
-    const readMr = ctx.readMr ?? defaultReadMr;
-    const readPipelines = ctx.readMrPipelines ?? defaultReadMrPipelines;
-    const mr = await readMr({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    });
-    if (!mr) return null;
-    const pipelines = await readPipelines({
-      projectId: ctx.projectId,
-      mrIid,
-      token: ctx.apiToken,
-    }).catch(() => []);
-    const decision = decidePipelineWake({
-      pipelineStatus: status,
-      labels: mr.labels,
-      mrState: mr.state,
-      consecutiveFailures: leadingFailures(pipelines),
-      capAlreadyNotified: ciCapNotified.has(ciCapKey(ctx.projectId, mrIid)),
-    });
-    console.log(
-      `relay: pipeline project=${ctx.projectId} mr=!${mrIid} status=${status} ` +
-        `wake=${decision.wake} reason=${decision.reason}`,
-    );
-    if (!decision.wake) return { dispatched: 0 };
-    if (decision.reason === "ci_failed_cap") {
-      ciCapNotified.add(ciCapKey(ctx.projectId, mrIid));
-    }
-    await run({
-      projectId: ctx.projectId,
-      mrIid,
-      mrId: mr.id,
-      role: decision.role,
-      mode: "agent",
-      message: ciWakeMessage(decision, mrIid),
-      reason: decision.reason,
-      // A pipeline result is a new fact even when the role posted since the
-      // last label change; the preflight latch would drop exactly the wake the
-      // role promised to act on.
-      pipelineResult: true,
-    });
-    return { dispatched: 1 };
+    return await dispatchAgentEvent(event, ctx);
   }
 
   if (event.kind === "change") {
