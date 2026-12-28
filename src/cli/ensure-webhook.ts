@@ -13,6 +13,7 @@
 import { createGitLabClient } from "../gitlab/client.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
 import { gitlabEnvConfig } from "../gitlab/env.ts";
+import { flagValue } from "../util/cli-args.ts";
 
 /** Shared webhook secret. `KIT_WEBHOOK_TOKEN` wins; child projects inherit
  * `GITLAB_WEBHOOK_TOKEN` from the slopkit group. */
@@ -27,10 +28,10 @@ async function main() {
     process.exit(0);
   }
   const { apiUrl, token } = gitlabEnvConfig();
-  // Prefer an explicit --project-id= (integration tests target a child while
+  // Prefer an explicit --project-id (integration tests target a child while
   // CI_PROJECT_ID is still the agency job's project).
   const projectId =
-    process.argv.find((a) => a.startsWith("--project-id="))?.slice(13) ||
+    flagValue(process.argv.slice(2), "project-id") ||
     process.env.CI_PROJECT_ID ||
     "";
   if (!projectId) {

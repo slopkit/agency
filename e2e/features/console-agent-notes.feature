@@ -1,0 +1,14 @@
+Feature: Console conversation
+  The console marks a note as an agent's when its author is an agent
+  identity, so a reader can tell an agent's reply from a person's.
+
+  Scenario: A note from an agent username with capitals, digits and hyphens is marked as an agent's
+    Given a console task on a GitLab project
+    And a note on the task by "Bot-Reviewer-2"
+    And a note on the task by "bot-developer"
+    And a note on the task by "wsosnowski"
+    When the owner opens the task in the console
+    Then the console marks the note by "Bot-Reviewer-2" as an agent's
+    And the console marks the note by "bot-developer" as an agent's
+    And the console leaves the note by "wsosnowski" as a person's
+    And the console's task answer is recorded
