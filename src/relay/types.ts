@@ -35,6 +35,14 @@ export type AgentWork = {
    * and the dispatch log must name which explicit request unlocked the run.
    */
   redrive?: RedrivePreflight;
+  /**
+   * The event that sent this wake did not show an open MR: a mention on a
+   * merged or closed one, or a payload that names no state.
+   *
+   * Such a wake was meant for that MR, so its silence retry stands. A wake sent
+   * on an open MR is dropped when the MR has merged or closed since.
+   */
+  mrNotOpenAtWake?: boolean;
   mode?: JobMode;
   defaultBranch?: string;
   // Steward mention context (role === "steward")

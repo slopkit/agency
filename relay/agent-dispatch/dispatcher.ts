@@ -19,7 +19,7 @@ export async function dispatchAgentEvent(
   event: ForgeEvent,
   input: AgentDispatchInput,
 ): Promise<AgentHandleResult> {
-  const run = createDispatchClosure(input);
+  const run = createDispatchClosure(input, event);
   if (event.kind === "note") {
     return await handleNoteEvent(event, {
       connection: input.connection,

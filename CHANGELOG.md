@@ -65,6 +65,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - GitHub sends one delivery per label, so a status change (the old label off, the new one on) woke the next role twice. The relay now reads the labels once the deliveries settle and wakes once per state.
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
 - Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
+- A merge or close no longer starts a session to find out about it. The merge wipes the merge request's sessions, so a wake sent shortly before looked silent, and the relay sent it again about two minutes later: a new session read everything, reported "already merged" and stayed, or "Dispatch to `<role>` failed" landed on the merged change. The relay now reads the merge request first and stops there. A mention on an already merged or closed one is still sent again.
 
 ### Security
 

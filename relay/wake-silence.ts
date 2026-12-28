@@ -217,11 +217,14 @@ function wakeStreamPath(work: AgentWork): string {
  * replacement landed (delete and fresh trigger finished), so the second
  * silence window starts there rather than at the retry's start. `refused` ends
  * the wait at once: a provider refusal that a fresh session cannot fix.
+ * `stopped` ends it without a note: nothing was sent, because the MR merged or
+ * closed after the wake and nobody is waiting for the reply.
  */
 export type WakeRetryResult = {
   outcome: string;
   replacedAt?: string;
   refused?: boolean;
+  stopped?: boolean;
 };
 
 /** What one attempt at a wake looks like from outside the runtime. */
@@ -345,8 +348,8 @@ function silentWakeDetail(
  * starts when the retry started, or when a replacement completed
  * (`replacedAt`), so late work from the first attempt cannot read as the
  * replacement's reply. A provider refusal ends the wait at once and posts the
- * note with the provider's answer. The note keeps the original stamp, so one
- * wake still has one note key.
+ * note with the provider's answer; a stopped retry ends it with no note. The
+ * note keeps the original stamp, so one wake still has one note key.
  *
  * The reader returns `null` on a failed read, and `null` is deliberately *not*
  * silence: a detector outage must never produce a note. The check shares
@@ -404,6 +407,7 @@ async function notifyIfWakeStaysSilent(
     return;
   }
   relayLog(`wake silent path=${path} windowMs=${windowMs} → ${result.outcome}`);
+  if (result.stopped) return;
   if (result.refused) {
     relayLog(`wake provider refused path=${path} → note`);
     await notifyDispatchFailure(

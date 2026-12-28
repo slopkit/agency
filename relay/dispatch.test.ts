@@ -1243,6 +1243,75 @@ describe("dispatchAgentWork", () => {
     expect(prompt).toContain("Note id: 61");
   });
 
+  describe("a silent wake whose session is gone reads the MR before it re-sends", () => {
+    /** One silent wake with no session left, and what the MR read answers. */
+    async function silentWakeOn(
+      readMr: () => Promise<{ state: string } | null>,
+      overrides: Partial<AgentWork> = {},
+    ) {
+      resetFailureNotes();
+      const mock = mockClient();
+      const notifyFailure = vi.fn(async () => undefined);
+      const read = vi.fn(readMr);
+      const tasks: Promise<void>[] = [];
+      await dispatchAgentWork({ ...work, ...overrides }, {
+        client: mock.client,
+        notifyFailure,
+        readMr: read,
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        scheduleRecover: (task) => {
+          tasks.push(task());
+        },
+      });
+      await Promise.all(tasks);
+      return { triggers: mock.triggered.length, notifyFailure, read };
+    }
+
+    for (const state of ["merged", "closed"]) {
+      it(`stops without a session or a note when the MR is ${state} now`, async () => {
+        const { triggers, notifyFailure } = await silentWakeOn(async () => ({ state }));
+        expect(triggers).toBe(1);
+        expect(notifyFailure).not.toHaveBeenCalled();
+      });
+    }
+
+    it("sends the wake again while the MR is open", async () => {
+      const { triggers, notifyFailure } = await silentWakeOn(async () => ({ state: "open" }));
+      expect(triggers).toBe(2);
+      expect(notifyFailure).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the wake again when the MR cannot be read", async () => {
+      const failed = await silentWakeOn(async () => {
+        throw new Error("GitLab 502");
+      });
+      expect(failed.triggers).toBe(2);
+      expect(failed.notifyFailure).toHaveBeenCalledTimes(1);
+      const unknown = await silentWakeOn(async () => null);
+      expect(unknown.triggers).toBe(2);
+    });
+
+    it("sends a wake again that went out on a finished MR", async () => {
+      const { triggers, read } = await silentWakeOn(
+        async () => ({ state: "merged" }),
+        { mrNotOpenAtWake: true },
+      );
+      expect(triggers).toBe(2);
+      expect(read).not.toHaveBeenCalled();
+    });
+
+    it("never reads the MR for a split wake", async () => {
+      const { triggers, read } = await silentWakeOn(
+        async () => ({ state: "merged" }),
+        { role: "scaffolder", mode: "split" },
+      );
+      expect(triggers).toBe(1);
+      expect(read).not.toHaveBeenCalled();
+    });
+  });
+
   it("retries an idle session in place, then notes it if that stays silent", async () => {
     // `idle` after a dispatch means the turn ended with no visible entry: the
     // wake is dead. Waking it in place keeps the session (and its transcript)

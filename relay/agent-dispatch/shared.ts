@@ -5,6 +5,7 @@
  * with a message, the missing-runtime rejection, and the default project path
  * — so no handler restates them.
  */
+import type { ForgeEvent } from "../../src/forge/events.ts";
 import type { AgentWork } from "../../src/relay/types.ts";
 import { MISSING_RUNTIME } from "../env-deps.ts";
 import { dispatchAgentWork } from "../dispatch.ts";
@@ -13,7 +14,10 @@ import type { DispatchClosureInput, DispatchSink } from "./types.ts";
 
 export type RunWork = (work: AgentWork) => Promise<unknown>;
 
-export function createDispatchClosure(input: DispatchClosureInput): RunWork {
+export function createDispatchClosure(
+  input: DispatchClosureInput,
+  event?: ForgeEvent,
+): RunWork {
   const deliver: DispatchSink = input.dispatch ?? dispatchAgentWork;
   return (work) => {
     if (!input.dispatchDeps) return Promise.reject(new Error(MISSING_RUNTIME));
@@ -32,6 +36,10 @@ export function createDispatchClosure(input: DispatchClosureInput): RunWork {
         ...work,
         message,
         projectPath: work.projectPath ?? input.projectPath,
+        // A pipeline event carries no change state; its wake read an open MR.
+        ...(event && "change" in event && event.change?.state !== "open"
+          ? { mrNotOpenAtWake: true }
+          : {}),
       },
       input.dispatchDeps,
     );

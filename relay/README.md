@@ -268,13 +268,14 @@ and, when the window closes empty, asks the runtime what the session is doing.
   replacement landed), and the note is written only if that second window is
   silent too; it names the window, the conversation and what the retry came back
   with.
-  **Known gap:** the retry is the one path here that can create a session, and it
-  runs up to two windows (≈4 min) after the dispatch. An MR that merges, or is
-  closed and wiped, inside that window can get one idle session created after the
-  wipe, because the retry branches have no MR state to consult. The
-  absent-session branch creates it without a wake, so it posts nothing; the
-  next close or merge event wipes it. Closing that properly means an MR-state read in the dispatch path,
-  which this change does not add. The same retry is also the one place the relay
+  **A finished merge request ends the retry.** A merge or close wipes the
+  sessions, so its last wake can look silent up to a window later. When the
+  session is gone, the retry reads the merge request first: merged or closed now
+  and open when the wake was sent means nothing is sent, no second window opens
+  and no note is posted. A wake that was sent on a merge request already merged
+  or closed (a mention) is sent again, and so is one whose merge request cannot
+  be read. A merge that lands between that read and the create can still leave
+  one session behind. The same retry is also the one place the relay
   prompts a `creating` session, and only after that create has outlived its ready
   budget: the create is presumed dead, so the prompt either queues behind a
   create that unexpectedly lands — delivering the wake twice — or is rejected and
