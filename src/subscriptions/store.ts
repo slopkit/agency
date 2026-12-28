@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Pool } from "pg";
+import { isMissingFile } from "../util/fs.ts";
 import { subscriptionKey, type Subscription } from "./types.ts";
 
 export type StoreResult<T> =
@@ -192,7 +193,7 @@ function createJsonStore(path: string): SubscriptionStore {
     try {
       raw = await readFile(path, "utf8");
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+      if (isMissingFile(err)) return [];
       throw err;
     }
     const parsed = JSON.parse(raw) as { subscriptions?: unknown };

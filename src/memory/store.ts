@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
+import { isMissingFile } from "../util/fs.ts";
 import { runProcess } from "../util/process.ts";
 import type { KitRole } from "../roles.ts";
 import {
@@ -99,15 +100,6 @@ export async function defaultRunRg(
   throw new Error(stderr || `rg exited ${code}`);
 }
 
-function isRgMissing(err: unknown): boolean {
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    "code" in err &&
-    (err as { code?: string }).code === "ENOENT"
-  );
-}
-
 /** Slow fallback when ripgrep is not on PATH (common on bare shell runners). */
 export async function memoryGrepFallback(
   repo: MemoryRepo,
@@ -160,7 +152,7 @@ export async function memoryGrep(
       repo.dir,
     );
   } catch (err) {
-    if (isRgMissing(err)) {
+    if (isMissingFile(err)) {
       return memoryGrepFallback(repo, dirs, opts.pattern);
     }
     throw err;

@@ -3,11 +3,12 @@
  * Keep this module free of GitLab I/O so unit tests stay local; the label
  * vocabulary comes from the one catalog rather than from literals here.
  */
+import { agentUsernameForRole } from "../agents/role-username.ts";
 import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
 
 export function agentUsername(role: string): string {
-  return `bot-${role}`;
+  return agentUsernameForRole(role);
 }
 
 export type NoteLike = {

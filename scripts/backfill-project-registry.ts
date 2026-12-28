@@ -50,6 +50,7 @@ import {
   type RunGit,
 } from "../src/memory/repo.ts";
 import { utcDay } from "../src/util/day.ts";
+import { isMissingFile } from "../src/util/fs.ts";
 import { listGroupProjects } from "./reconcile-project-hooks.ts";
 
 type Options = { apply: boolean };
@@ -62,11 +63,6 @@ function parseArgs(argv: string[]): Options | { error: string } {
     else return { error: `unknown argument: ${arg}` };
   }
   return { apply };
-}
-
-function isMissing(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error &&
-    (error as { code?: string }).code === "ENOENT";
 }
 
 /**
@@ -192,7 +188,7 @@ export async function main(options: BackfillOptions = {}): Promise<number> {
   try {
     current = await readFile(registryAbs, "utf8");
   } catch (error) {
-    if (!isMissing(error)) {
+    if (!isMissingFile(error)) {
       logError(`backfill-project-registry: ${errorMessage(error)}`);
       return 1;
     }
@@ -205,7 +201,7 @@ export async function main(options: BackfillOptions = {}): Promise<number> {
       withFileTypes: true,
     });
   } catch (error) {
-    if (!isMissing(error)) {
+    if (!isMissingFile(error)) {
       logError(`backfill-project-registry: ${errorMessage(error)}`);
       return 1;
     }

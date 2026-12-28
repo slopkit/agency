@@ -9,6 +9,7 @@ import { PROJECT_REGISTRY_PATH } from "../indexer/slug.ts";
 import { assertAllowed } from "../tools/core/acl.ts";
 import type { StepRunner } from "../tools/step.ts";
 import type { ToolContext } from "../tools/types.ts";
+import { isMissingFile } from "../util/fs.ts";
 import { memoryConfigFromEnv, memoryFileLinks } from "./gitlab-api.ts";
 import { ensureMemoryRepo, type MemoryRepo } from "./repo.ts";
 import {
@@ -202,7 +203,7 @@ export async function memoryProjectListTool(
       path: PROJECT_REGISTRY_PATH,
     });
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+    if (isMissingFile(err)) {
       return { projects: [], error: "" };
     }
     return { projects: [], error: errorMessage(err) };
