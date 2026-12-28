@@ -171,6 +171,20 @@ describe("mr_comment", () => {
     );
   });
 
+  it.each([
+    [["a.png"], "### Screenshots\n"],
+    [["a.mp4", "b.cast"], "### Recordings\n"],
+    [["a.png", "b.webm"], "### Screenshots and recordings\n"],
+  ])("heads %j with what it holds", async (paths, heading) => {
+    const gitlab = mockGitlab();
+    const tool = createCommentTool(makeCtx({ role: "tester", forge: gitLabForge(gitlab) }));
+    await tool.run({
+      data: { body: "Verified.", images: paths.map((path) => ({ path })) },
+      ...runOpts,
+    });
+    expect(vi.mocked(gitlab.createMrNote).mock.calls[0]?.[1]).toContain(heading);
+  });
+
   it("refuses images on a commit comment with no MR", async () => {
     const gitlab = mockGitlab();
     const tool = createCommentTool(makeCtx({

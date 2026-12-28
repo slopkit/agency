@@ -5,7 +5,7 @@ description: Review implementation MRs at ready-for-review. Use to request chang
 
 # Reviewing
 
-1. Diff the MR against the task/epic/spec plans in `.slopkit/`. Also check the description against `mr-description` and `write-tech-pr-description`: the planning block still matches the plan, the acceptance criteria name behaviour rather than checks, and the proof names evidence that exists. A description that fails that contract is an optional comment for now — it does not by itself justify `changes-requested`.
+1. Diff the MR against the task/epic/spec plans in `.slopkit/`. Also check the description against `mr-description` and `write-tech-pr-description`: the planning block still matches the plan, every deviation is named, the gaps in the tests are the real ones, and neither block retells the plan or the diff. A description that fails that contract is an optional comment for now — it does not by itself justify `changes-requested`.
 2. Run `code-review` (Standards + Spec) in this session. `quality-bar` is the
    shared Standards bar: hold the diff to a demanding senior engineer who could
    approve it without a comment. For a UI diff, also apply `impeccable` —
@@ -15,7 +15,7 @@ description: Review implementation MRs at ready-for-review. Use to request chang
    Use the SKILL.md body and the vendored
    `references/security-checklist.md` (at the agent root, the same relative
    path the skill names).
-4. Leave comments. Mark which are **mandatory** vs **optional**.
+4. Post the findings in the shape `code-review` gives. Mark which are **mandatory** vs **optional**.
 5. `mr_set_status` → `status::changes-requested` or `status::approved`.
    `status::approved` is a signal to the tester, not a GitLab approval. Never
    call approve/unapprove yourself.
@@ -27,6 +27,7 @@ description: Review implementation MRs at ready-for-review. Use to request chang
    approved — invoke `review-documentation` and judge only the added
    documentation, then set `status::deploy-approved` or
    `status::changes-requested`. Documentation suggestions are the documenter's
-   to accept or reject; a rejection is answered in a note, not escalated.
+   to accept or reject; a rejection is answered in a note, not escalated. When
+   the documentation holds, say so in one sentence.
 8. You cannot clear `blocked`. If you need a human decision, call
    `mr_ask_human` instead of blocking the MR quietly.

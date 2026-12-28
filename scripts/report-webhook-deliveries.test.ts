@@ -307,7 +307,7 @@ describe("report-webhook-deliveries main", () => {
     expect(lines).toEqual([
       "webhook-deliveries: slopkit/agency hook=47 refused=1 (400 x1)" +
       " kinds=merge_request_hooks x1 newest=2026-12-12T07:18:02Z mr=!288",
-      "webhook-deliveries: projects=2 hooks=2 refused=1 in 1 project(s)" +
+      "webhook-deliveries: projects=2 shared=0 hooks=2 refused=1 in 1 project(s)" +
       " since=2026-12-11T09:00:00Z unread=0",
     ]);
     expect(calls.some((c) => c.includes("/hooks/9/"))).toBe(false);
@@ -317,7 +317,7 @@ describe("report-webhook-deliveries main", () => {
     const { calls } = await run((url) => {
       const p = url.pathname;
       if (p.endsWith("/projects")) {
-        return { body: [{ id: 1, path_with_namespace: "g/p" }] };
+        return { body: [{ id: 1, path_with_namespace: "slopkit/p" }] };
       }
       if (p.endsWith("/hooks")) {
         return { body: [{ id: 2, url: "https://r.example/hooks/gitlab" }] };
@@ -341,7 +341,7 @@ describe("report-webhook-deliveries main", () => {
     const { code, lines } = await run((url) => {
       const p = url.pathname;
       if (p.endsWith("/projects")) {
-        return { body: [{ id: 1, path_with_namespace: "g/p" }] };
+        return { body: [{ id: 1, path_with_namespace: "slopkit/p" }] };
       }
       if (p.endsWith("/hooks")) {
         return { body: [{ id: 2, url: "https://r.example/hooks/gitlab" }] };
@@ -350,7 +350,7 @@ describe("report-webhook-deliveries main", () => {
     });
     expect(code).toBe(0);
     expect(lines[0]).toMatch(
-      /^webhook-deliveries: g\/p hook=2 unread: read client_failure deliveries of hook 2: 500/,
+      /^webhook-deliveries: slopkit\/p hook=2 unread: read client_failure deliveries of hook 2: 500/,
     );
     expect(lines.at(-1)).toContain("unread=1");
   });
@@ -388,7 +388,7 @@ describe("report-webhook-deliveries main", () => {
       "webhook-deliveries: slopkit/mob hook=672 refused=1 (503 x1)" +
         " kinds=merge_request_hooks x1 newest=2026-12-12T07:00:00Z mr=!12",
       "webhook-redrive: slopkit/mob mr=!12 role=reviewer event=85531 sent",
-      "webhook-deliveries: projects=2 hooks=2 refused=1 in 1 project(s)" +
+      "webhook-deliveries: projects=2 shared=0 hooks=2 refused=1 in 1 project(s)" +
         " since=2026-12-11T09:00:00Z unread=0",
     ]);
     expect(lines.join("\n")).not.toContain("hook-secret");
@@ -764,5 +764,38 @@ describe("report-webhook-deliveries main", () => {
       expect(lines.at(-1)).toContain("refused=1 in 1 project(s)");
       expect(lines.join("\n")).not.toContain("hook-secret");
     }
+  });
+
+  it("skips a shared project, names it, counts it and reads no hooks of it", async () => {
+    const { code, lines, calls } = await run(hookRoute({
+      projects: [
+        { id: 102, path: "slopkit/agency", hookId: 47, events: [] },
+        { id: 275, path: "wsosnowski/life-butler", hookId: 9, events: [] },
+      ],
+    }));
+    expect(code).toBe(0);
+    expect(lines).toEqual([
+      "webhook-deliveries: skip shared project=wsosnowski/life-butler" +
+      " (not a project of group slopkit)",
+      "webhook-deliveries: projects=1 shared=1 hooks=1 refused=0" +
+      " in 0 project(s) since=2026-12-11T09:00:00Z unread=0",
+    ]);
+    expect(calls.some((c) => c.includes("/projects/275/"))).toBe(false);
+    expect(calls.find((c) => c.includes("/groups/slopkit/projects")))
+      .toContain("with_shared=false");
+  });
+
+  it("still counts a group project whose hooks answer 403 as unread", async () => {
+    const { code, lines } = await run((url) => {
+      if (url.pathname.endsWith("/projects")) {
+        return { body: [{ id: 102, path_with_namespace: "slopkit/agency" }] };
+      }
+      return { status: 403, body: { message: "403 Forbidden" } };
+    });
+    expect(code).toBe(0);
+    expect(lines[0]).toContain("webhook-deliveries: slopkit/agency unread hooks:");
+    expect(lines[0]).toContain("403");
+    expect(lines.at(-1)).toContain("shared=0");
+    expect(lines.at(-1)).toContain("unread=1");
   });
 });

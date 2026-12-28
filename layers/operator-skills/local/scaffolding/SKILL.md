@@ -64,7 +64,7 @@ The human can correct this before `status::ready`. Split **must** follow the SPE
    source, debate whether push is allowed, or use bash/git/curl to discover the
    branch name (detached HEAD in CI is expected). Do not rely on raw `git push`
    with the CI job token.
-4. `mr_comment` with size/shape + short summary. If you need a clarification
+4. `mr_comment` with the size, the shape and why; the SPEC says the rest. If you need a clarification
    or the go-ahead to mark it ready, call `mr_ask_human` with at most 1–3
    questions — that is the label the human answers.
 5. Leave `status::draft`. When the answer arrives, `mr_set_status` →

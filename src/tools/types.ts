@@ -30,6 +30,13 @@ export type ToolName =
   | "memory.projects"
   | "memory.ask";
 
+/**
+ * What `applyStatusChange` answers when it wrote nothing: the MR had already
+ * left the status the change starts from. `current` is null when it carries no
+ * status at all, as a merged MR does.
+ */
+export type StatusMovedOn = { current: MrStatus | null };
+
 export type ToolContext = {
   role: KitRole;
   projectId: string;
@@ -50,12 +57,15 @@ export type ToolContext = {
   identityMode?: "single" | "per-role" | "machine-users";
   getCurrentLabels: () => Promise<string[]>;
   getLabelEvents: () => Promise<LabelEvent[]>;
-  /** Applied after validation; tests can spy on this. */
+  /**
+   * Applied after validation; tests can spy on this. Writes nothing, and says
+   * so, when the MR is at neither `from` nor `to` any more.
+   */
   applyStatusChange: (args: {
     from: MrStatus;
     to: MrStatus;
     sideEffects: readonly string[];
-  }) => Promise<void>;
+  }) => Promise<StatusMovedOn | void>;
 };
 
 export class ToolNotAllowedError extends Error {

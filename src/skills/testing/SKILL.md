@@ -5,7 +5,7 @@ description: Verify work against plans after preview deploy or when preview envs
 
 # Testing
 
-1. Read the full plan chain (spec/epic/task) under `.slopkit/`. Verify each acceptance criterion in the MR description on the preview; when a criterion cannot be exercised, say which one and what was checked instead. Flag a `Proof` entry that claims something the preview does not show.
+1. Read the full plan chain (spec/epic/task) under `.slopkit/`. Verify each acceptance criterion of the task plan (of the MR description, when no plan file is linked) on the preview; when a criterion cannot be exercised, say which one and what was checked instead. Start with what the description lists under `Not covered by tests`, and flag a claim there that the preview does not show.
 2. If previews exist, verify on the preview environment (`status::testing`).
 3. When the work has a UI or preview URL: **REQUIRED SUB-SKILL:**
    `browser-testing-with-devtools`. Use its procedure (real browser, DOM,
@@ -55,33 +55,59 @@ description: Verify work against plans after preview deploy or when preview envs
      check its answer says `pushed`. If the product is wrong, keep the Scenario
      and set `changes-requested` so the developer fixes the product; the
      Scenario is the proof it passes after.
-5. **Publish scenario screenshots.** For any change that affects the
-   experience — a UI, a server-rendered result, or a flow a reviewer should see
-   — publish the run's Scenario screenshots as an MR comment. `hunt run` writes
-   them under `.hunt/runs/<run>/<scenario>/screens/` next to `hunt.toml` and
-   records them in `.hunt/runs/<run>/screens.json`. Read that file and pass the
-   screens worth reviewing to `mr_comment`, with paths relative to the
-   repository root (or absolute):
+5. **Publish screenshots and a recording.** A person reviews what you post, not
+   the suite.
 
-   ```json
-   {
-     "body": "Preview: <url> — verified with `hunt run`.",
-     "images": [
-       { "path": "e2e/.hunt/runs/<run>/pricing/screens/pricing.png",
-         "caption": "Trial expiry · Pricing · trial expired" }
-     ]
-   }
-   ```
+   - **Screenshots: every time a Scenario opened a browser**, also when the MR
+     is a refactor and nothing was meant to change. `hunt run` writes them under
+     `.hunt/runs/<run>/<scenario>/screens/` next to `hunt.toml` and lists them
+     in `.hunt/runs/<run>/screens.json`. Attach the screens the MR changed or
+     that prove the acceptance criteria; when it changed none, one to three
+     screens of the flow its code serves. Do not attach every screen of a large
+     suite.
+   - **A recording when the MR changes a UI flow**: navigation, a form, a
+     dialog, an animation, anything a still cannot show. Record that flow
+     yourself, once it passes:
 
-   Use the Scenario, Screen, and Screen State in the caption. Do not attach
-   every screen of a large suite: attach the screens the MR changed or the ones
-   that prove the acceptance criteria. When `hunt.toml` has `[server]`
-   (SlopKit's suites point at `https://hunt-server.slopkit.dev`, and the
-   runtime gives you its token as `HUNT_TOKEN`), run `hunt upload` after the
-   run and put the Run Overview image and the run's link it prints at the top
-   of that comment's body, so a person can open the run and the Experience Map.
-   An upload that fails is not a finding against the MR: say so in the comment
-   and keep the attached screenshots, which are what a person reads.
+     ```bash
+     agent-browser open <url>             # sign in and get to the start first
+     agent-browser record start /tmp/<flow>.mp4 --cursor
+     # …the steps a person would take, with a short wait on each result…
+     agent-browser record stop
+     ```
+
+     Keep it under a minute, one flow per file. A recording shows everything on
+     the page: enter tokens and passwords before `record start`, and never
+     record a page that displays one. For a changed command-line flow whose
+     suite has Hunt Tapes, attach the Tape's `.cast` instead.
+   - **Attach both to your note** (step 8) with `mr_comment` `images`, paths
+     relative to the repository root (or absolute), the Scenario, Screen, and
+     Screen State in the caption:
+
+     ```json
+     {
+       "body": "Tested `f933e4d0` on <preview url>: every criterion holds.",
+       "images": [
+         { "path": "e2e/.hunt/runs/<run>/pricing/screens/pricing.png",
+           "caption": "Trial expiry · Pricing · trial expired" },
+         { "path": "/tmp/upgrade.mp4", "caption": "Upgrading from an expired trial" }
+       ]
+     }
+     ```
+
+   - **Send the run to the hosted service** when `hunt.toml` has `[server]`
+     (SlopKit's suites point at `https://hunt-server.slopkit.dev`; your shell
+     has its token as `HUNT_TOKEN`). `hunt run` sends a video of each browser
+     Scenario by itself. Run `hunt upload` after it, and put the Run Overview
+     image and the run's link it prints under the note's verdict. Those videos
+     stay on the service, where they expire: never download one to attach it.
+   - **A Baseline image the service does not have** fails its Step (`changed,
+     and its Baseline image … is not in …`), and says nothing about the MR.
+     Compare the screenshot with the target branch's page yourself. When the
+     MR did not change that screen, accept it with `hunt run -u`, which also
+     sends the image, push the `.snap` file, and say so in the note.
+   - A failed recording or upload is not a finding against the MR: say in the
+     note what is missing, and post the rest.
 6. **UI design gate.** You are the human in the UI loop — no human is available
    in this automated flow — so the design decision is yours. When the work has a
    UI or preview URL, run `impeccable critique` (and `audit`) against the
@@ -92,12 +118,37 @@ description: Verify work against plans after preview deploy or when preview envs
    UI goes on to `testing-done`.
 7. On failures, `mr_set_status` → `status::changes-requested` (Developer must
    re-enter review afterward).
-8. On success, `mr_set_status` → `status::testing-done`. That hands the MR to
+8. **Write the note fresh** for someone deciding whether to trust the result; your
+   working list of checks is the material, not the draft. It has these parts, each
+   present only when there is something to say:
+
+   - the verdict, with the commit and where you tested;
+   - what broke;
+   - what you could not exercise and why, with the test that covers it when you
+     have run or read one;
+   - the Scenarios you added, by name;
+   - the screenshots, the recording, and the hosted Hunt run.
+
+   "Every criterion holds" already covers each criterion that passed and how the
+   code is built, and the pipeline shows the type check, lint and unit tests.
+
+   ```markdown
+   Tested `f933e4d0` on <preview url>: every criterion holds.
+
+   Not exercised: the retry after a 503, because the preview cannot make the
+   secret store fail.
+
+   Added Scenario "The GitHub App hook path is a connection hook when not hosted".
+   ```
+
+   A failure names the criterion, what you did, what happened and what should
+   have happened.
+9. On success, `mr_set_status` → `status::testing-done`. That hands the MR to
    the documenter, and the reviewer's documentation pass follows; you do not
    deploy-approve a code MR. A `kit::docs` MR is already documentation and has no
    documenting step, so it goes `testing` → `deploy-approved` from you. Never
    approve an MR yourself.
-9. If a question only a person can answer blocks the verification, call
+10. If a question only a person can answer blocks the verification, call
    `mr_ask_human` — do not invent the answer and do not merge over the question.
-10. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
+11. You cannot set `status::approved` (that is Reviewer-only). Round budget is 10
     since the last human answer or `blocked`.

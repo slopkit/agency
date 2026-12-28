@@ -7,6 +7,7 @@ import {
 } from "../memory/backend.ts";
 import { memoryTurn, setMemoryTurn, type MemoryCaller } from "../memory/layer.ts";
 import { peekMemoryDigest } from "../memory/peek.ts";
+import { ALL_KIT_ROLES } from "../roles.ts";
 import { agentInstructions, mountAgentBase, resetWakeMarkers, sharedInstructionsForRole } from "./shared.ts";
 
 /** The Flue hooks, recorded; persistent state lives in a map across mounts. */
@@ -530,6 +531,16 @@ describe("the docs' ask", () => {
       expect(flue.mcp.map((server) => server.name)).toEqual(["memory"]);
       expect(agentInstructions("Blurb")).not.toContain("mcp__ask__ask");
     });
+  });
+});
+
+describe("the note rule", () => {
+  it("reaches every role, whichever forge tools it writes notes with", () => {
+    for (const role of ALL_KIT_ROLES) {
+      expect(sharedInstructionsForRole(role)).toContain(
+        "one sentence is the whole note",
+      );
+    }
   });
 });
 

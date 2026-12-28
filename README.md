@@ -1,5 +1,7 @@
 # Agency
 
+[![AI:X, written by AI](https://img.shields.io/badge/AI-EXECUTE-grey?style=flat&logoSize=auto&labelColor=13171f)](https://wito.dev/blog/my-ai-philosophy)
+
 Agency runs a team of coding agents on GitLab merge requests: they plan, write, review, test and document a change, and merge it when the pipeline is green.
 
 [![Agency: agents that work your merge requests](https://agency.slopkit.dev/og-image.png)](https://agency.slopkit.dev/)

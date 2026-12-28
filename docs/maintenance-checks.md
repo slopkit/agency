@@ -447,6 +447,9 @@ with no refused label edge prints none of these lines.
 
 Like `default-branch`, the job is green whatever it finds and exits non-zero only when it cannot
 list the group. A hook whose history it could not read is named `unread`, never counted as clean.
+A project another namespace shares into the group is left out: a listing row still returned for one
+prints `webhook-deliveries: skip shared project=… (not a project of group …)`, and the summary counts
+it as `shared=`, so an unreadable hook outside the group cannot read as a hook of the group's own.
 It reads six projects at a time; a hundred projects take a few minutes.
 
 ## The identity roster

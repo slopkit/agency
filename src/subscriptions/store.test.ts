@@ -164,15 +164,20 @@ describe("subscription store (JSON adapter)", () => {
 /**
  * The Postgres round-trip is the only test that proves the unique index makes a
  * repeat `add` non-created, so it runs whenever a DSN is present *and
- * reachable*. Presence alone is not enough: `FLUE_DATABASE_URL` is set in CI
+ * reachable*. Presence alone is not enough: the DSN is set in CI
  * jobs whose Postgres is not up (the tunnel DSN travels in the job env), and a
  * skipped test beats a red suite that says nothing about this code.
  */
 async function postgresStoreOrNull(): Promise<SubscriptionStore | null> {
-  if (!process.env.FLUE_DATABASE_URL && !process.env.DATABASE_URL) return null;
-  const store = createSubscriptionStore(process.env);
-  const probe = await store.list(`probe-${process.pid}`);
-  return probe.ok ? store : null;
+  const dsn = process.env.KIT_TEST_DATABASE_URL;
+  if (!dsn) return null;
+  const store = createSubscriptionStore({ ...process.env, FLUE_DATABASE_URL: dsn });
+  // A tunnel whose far end is gone accepts the connection and never answers.
+  const unanswered = new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), 3_000).unref();
+  });
+  const probe = await Promise.race([store.list(`probe-${process.pid}`), unanswered]);
+  return probe?.ok ? store : null;
 }
 
 const pgStore = await postgresStoreOrNull();

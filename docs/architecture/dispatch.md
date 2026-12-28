@@ -23,10 +23,15 @@ Create recovery (`relay/session-lifecycle.ts`): a parked session (`stopped`, `su
 prompt fails, and a create that never becomes ready is recreated once in the background so the
 GitLab webhook is not held.
 
+A wake that meets a runtime rollout is sent again for up to 6:40 before the merge request is told it
+failed (`relay/README.md` § While the runtime is away).
+
 ## Preflight
 
 `src/agent-ci/preflight.ts` decides, before create or prompt, whether an MR role has anything to
-do (split wakes and the conversation-scoped roles bypass it). A role that already posted a `bot-*` note is skipped unless one of these happened since:
+do (split wakes and the conversation-scoped roles bypass it). A role's start notes and the relay's
+"Dispatch to `<role>` failed" notes do not count as the role's posts. A role that already posted a
+`bot-*` note is skipped unless one of these happened since:
 
 - a person changed a `status::*`, `kit::*` or `human::*` label, or commented;
 - another agent moved the status to one that maps back to this role (reviewer

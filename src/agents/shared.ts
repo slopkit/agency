@@ -205,6 +205,13 @@ const ANNOUNCE_RULE =
 const STEWARD_ANNOUNCE_RULE =
   "- Say what you are starting, once: when the wake names an MR you will act on — a mention on a merge request — reply there with one short `glab mr note` naming that work, before the read that takes minutes. When the wake asks nothing of this role, reply with nothing; a daily run names no MR, so it announces nothing. One per wake.";
 
+/**
+ * What a note is for. Stated as what the reader already has, so a role can
+ * judge any sentence it is about to write; each role's skill shows its shape.
+ */
+const NOTE_RULE =
+  "- Write a note for a person who opens the MR and already has the diff, the description, the plan, the pipeline and the status label in front of them. The note adds what those do not show: a verdict and the findings behind it, a check that failed or could not run, a decision and its reason. Lead with it. When there is nothing to add, one sentence is the whole note. How you got there (what you read, what you compared, which commands passed) stays in your session, which the note links to.";
+
 const MEMORY_RULE =
   "- Group memory wiki: use `memory_read` / `memory_write` / `memory_grep` / `memory_list` (shared vs your role scope). Timeline entries are written automatically after each run.";
 
@@ -252,7 +259,8 @@ ${MERGE_GATE_RULE}
 ${ASK_HUMAN_RULE}
 ${ANNOUNCE_RULE}
 - Do not spend turns debating whether push is allowed.
-- Talk to the human with \`mr_comment\` for summaries, and \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
+- Report with \`mr_comment\`, and call \`mr_ask_human\` when you need an answer. Do not stay silent when you are blocked.
+${NOTE_RULE}
 - Prefer one short action loop per CI run: change files → push (if needed) → \`mr_comment\` / \`mr_set_status\` → stop. Avoid long re-planning loops.
 - Right-size work: tiny changes → one \`kit::task\` (no milestone/epic fan-out). Prefer fewer MRs; each epic/task costs a full agent loop.
 - Apply the \`unslop\` skill to every human-facing note and written artifact (SPEC, plans, comments).
@@ -367,11 +375,29 @@ function initialString(
 }
 
 /**
- * Roles whose shell gets `OPENROUTER_API_KEY`: they record `rig run <name>-demo`
- * proofs on free OpenRouter models. They are the roles that compose rig's
- * `openrouter` layer; the agency layer's own model stays on its own provider.
+ * Variables of a role's own layers that its shell gets. The runtime hands them
+ * to this process, and the sandbox allowlist drops every name not passed on, so
+ * a variable missing here looks unset to every command the role runs.
+ *
+ * - `OPENROUTER_API_KEY` (rig's `openrouter` layer): `rig run <name>-demo`
+ *   proofs on free models. The role's own model stays on its own provider.
+ * - `HUNT_TOKEN` and `HUNT_SDK` (rig's `hunt` layer): Hunt's hosted service,
+ *   which keeps runs and Scenario Videos, and the Step SDK to link.
  */
-const DEMO_RUN_ROLES: ReadonlySet<KitRole> = new Set(["developer", "tester"]);
+const LAYER_SHELL_ENV: Partial<Record<KitRole, readonly string[]>> = {
+  developer: ["OPENROUTER_API_KEY"],
+  tester: ["OPENROUTER_API_KEY", "HUNT_TOKEN", "HUNT_SDK"],
+};
+
+/** The role's `LAYER_SHELL_ENV` values; one with no value is left out, never "". */
+function layerShellEnv(role: KitRole): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of LAYER_SHELL_ENV[role] ?? []) {
+    const value = process.env[name];
+    if (value) env[name] = value;
+  }
+  return env;
+}
 
 /**
  * Mount model, sandbox (project checkout), skills shared by every role, and
@@ -447,11 +473,7 @@ export function mountAgentBase(
         NIX_SSL_CERT_FILE: process.env.NIX_SSL_CERT_FILE,
         NODE_EXTRA_CA_CERTS: process.env.NODE_EXTRA_CA_CERTS,
         CURL_CA_BUNDLE: process.env.CURL_CA_BUNDLE,
-        // The runtime hands the key to this process; the allowlist drops it,
-        // so without this a demo run reports that the session has no key.
-        OPENROUTER_API_KEY: DEMO_RUN_ROLES.has(role)
-          ? process.env.OPENROUTER_API_KEY || undefined
-          : undefined,
+        ...layerShellEnv(role),
       },
     }),
   );

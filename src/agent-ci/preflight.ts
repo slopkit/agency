@@ -14,6 +14,7 @@ import type {
 } from "../gitlab/mr-context-rows.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
 import { markedRole } from "../forge/note-role.ts";
+import { isDispatchFailureNote } from "../relay/wake-delivery.ts";
 
 /**
  * Who is a machine and which role an account or a note speaks for.
@@ -138,14 +139,17 @@ export function isAgentRelevantLabel(label: string): boolean {
 }
 
 /**
- * Latest non-system note from this role's bot-* identity that is not a start
- * note.
+ * Latest non-system note from this role's bot-* identity that is neither a
+ * start note nor the relay's own dispatch-failure note.
  *
  * This is the skip rule's anchor, and it has to be the newest *real* note: a
  * run that announced and then died leaves a start note behind, and anchoring on
  * it would put the anchor after the human request that run was serving — so the
  * retry a person is waiting for would be skipped. The announcement path writes
  * the marker, never the model, so this cannot be forgotten.
+ *
+ * The relay posts "Dispatch to <role> failed" as that very role. Counting it
+ * would latch the role out of the next wake because the last one never arrived.
  */
 export function lastSuccessfulAgentNote(
   notes: MrNote[],
@@ -156,6 +160,7 @@ export function lastSuccessfulAgentNote(
     !n.system &&
     (n.body || "").trim() &&
     !isStartNote(n.body) &&
+    !isDispatchFailureNote(n.body) &&
     identities.noteRole(n) === role &&
     n.createdAt
   );

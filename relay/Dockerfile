@@ -10,8 +10,8 @@ COPY relay/server.ts relay/env-deps.ts relay/dispatch.ts \
   relay/observability.ts relay/web.ts relay/operator-api.ts \
   relay/event-log.ts relay/prompts.ts relay/wake-silence.ts \
   relay/session-lifecycle.ts relay/http-body.ts relay/redrive.ts relay/webhook-refusal.ts \
-  relay/reply.ts relay/webhook.ts \
-  relay/ttl-cache.ts ./relay/
+  relay/reply.ts relay/runtime-wait.ts relay/webhook.ts \
+  relay/ttl-cache.ts relay/connection-handlers.ts ./relay/
 COPY relay/routes ./relay/routes/
 COPY relay/console ./relay/console/
 COPY relay/ui ./relay/ui/

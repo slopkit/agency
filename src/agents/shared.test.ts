@@ -308,7 +308,7 @@ async function withEnv<T>(
   }
 }
 
-describe("the shell's OpenRouter key", () => {
+describe("the layer variables a role's shell gets", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -319,7 +319,18 @@ describe("the shell's OpenRouter key", () => {
     return flue.sandboxes[0]?.env ?? {};
   }
 
-  it("reaches the developer and the tester, who record demo runs", () => {
+  it("gives the Hunt token and SDK to the tester alone", () => {
+    vi.stubEnv("HUNT_TOKEN", "hunt-test");
+    vi.stubEnv("HUNT_SDK", "/nix/store/x-hunt-sdk");
+    for (const name of ["HUNT_TOKEN", "HUNT_SDK"]) {
+      expect(ALL_KIT_ROLES.filter((role) => shellEnv(role)[name] !== undefined))
+        .toEqual(["tester"]);
+    }
+    expect(shellEnv("tester").HUNT_TOKEN).toBe("hunt-test");
+    expect(shellEnv("tester").HUNT_SDK).toBe("/nix/store/x-hunt-sdk");
+  });
+
+  it("gives the OpenRouter key to the developer and the tester, who record demo runs", () => {
     vi.stubEnv("OPENROUTER_API_KEY", "sk-or-test");
     const holders = ALL_KIT_ROLES.filter(
       (role) => shellEnv(role).OPENROUTER_API_KEY !== undefined,
@@ -328,7 +339,7 @@ describe("the shell's OpenRouter key", () => {
     expect(shellEnv("developer").OPENROUTER_API_KEY).toBe("sk-or-test");
   });
 
-  it("is unset, not empty, when the session has no key", () => {
+  it("leaves a variable unset, not empty, when the session has none", () => {
     vi.stubEnv("OPENROUTER_API_KEY", undefined);
     expect(shellEnv("developer").OPENROUTER_API_KEY).toBeUndefined();
     vi.stubEnv("OPENROUTER_API_KEY", "");
