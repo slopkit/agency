@@ -248,8 +248,18 @@ describe("createConnectionsHandler", () => {
     expect(built).toHaveLength(1);
   });
 
-  it("imports no router module at runtime", () => {
-    for (const file of ["./connections.ts", "../connection-handlers.ts"]) {
+  it("imports no server module at runtime", () => {
+    for (
+      const file of [
+        "./connections.ts",
+        "../connection-handlers.ts",
+        "../agent-dispatch/dispatcher.ts",
+        "../agent-dispatch/ci.ts",
+        "../agent-dispatch/note.ts",
+        "../agent-dispatch/shared.ts",
+        "../agent-dispatch/types.ts",
+      ]
+    ) {
       const source = readFileSync(new URL(file, import.meta.url), "utf8");
       const runtimeImports = [...source.matchAll(
         /^import\s+(?!type\b)[^;]*?from\s+"([^"]+)"/gm,
