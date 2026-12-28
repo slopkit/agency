@@ -37,6 +37,7 @@ import {
 } from "../src/relay/wake-delivery.ts";
 import { streamPathForConversation } from "../src/tools/core/session-transcripts.ts";
 import { isWorkingStatus } from "../src/runtime/session.ts";
+import { sleep as defaultSleep } from "../src/util/timeout.ts";
 
 /**
  * Read-only view of a conversation's durable Flue stream.
@@ -367,8 +368,7 @@ async function notifyIfWakeStaysSilent(
   if (notedFailureKeys.has(key)) return;
   const path = wakeStreamPath(work);
   const windowMs = silence.windowMs ?? SILENT_WAKE_WINDOW_MS;
-  const sleep = silence.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = silence.sleep ?? defaultSleep;
   const now = silence.now ?? Date.now;
   const watch: WakeWatch = {
     transcripts,

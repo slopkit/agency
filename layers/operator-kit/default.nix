@@ -350,6 +350,7 @@ in
   files.".opencode/kit/util/day.ts".source = ../../src/util/day.ts;
   files.".opencode/kit/util/fs.ts".source = ../../src/util/fs.ts;
   files.".opencode/kit/util/process.ts".source = ../../src/util/process.ts;
+  files.".opencode/kit/util/timeout.ts".source = ../../src/util/timeout.ts;
 
   # `pg` backs the transcripts body and needs a store *tree*, so it goes
   # through the generator's `links` (a `files` entry is a single file).

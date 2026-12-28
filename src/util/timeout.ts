@@ -11,6 +11,11 @@
 export const TIMED_OUT = Symbol("timed-out");
 export type TimedOut = typeof TIMED_OUT;
 
+/** Wait `ms` milliseconds; the default sleeper behind every injected retry wait. */
+export function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * Await `task()`, or answer `TIMED_OUT` after `ms`.
  *

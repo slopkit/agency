@@ -40,6 +40,7 @@
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { mintRigToken } from "../runtime/rig-mint.ts";
 import { roleAgentName } from "../runtime/rig-tokens.ts";
+import { sleep } from "../util/timeout.ts";
 import { isSecretConflict, type SecretStore } from "./secrets.ts";
 import type { RuntimeRegistration } from "./types.ts";
 
@@ -278,7 +279,7 @@ export async function tenantRuntimeTokens(opts: {
   const { tenantId, runtime, secrets } = opts;
   const clock: Clock = {
     now: opts.now ?? Date.now,
-    sleep: opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    sleep: opts.sleep ?? sleep,
   };
   const label = tenantRuntimeLabel(tenantId);
   const refs = tenantRuntimeRefs(tenantId, runtime.name);

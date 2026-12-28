@@ -1,4 +1,5 @@
 import { errorMessage } from "../src/errors.ts";
+import { sleep } from "../src/util/timeout.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { Pool } from "pg";
@@ -1035,7 +1036,7 @@ async function settledLabels(
   fallback: string[],
 ): Promise<string[]> {
   const wait = ctx.labelSettleMs ?? 0;
-  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  if (wait > 0) await sleep(wait);
   try {
     const read = ctx.readMr
       ? await ctx.readMr({ projectId: ctx.projectId, mrIid, token: ctx.apiToken })

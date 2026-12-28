@@ -2,6 +2,7 @@ import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/process.ts";
+import { sleep } from "../util/timeout.ts";
 import { identityForRole } from "../agents/identities.ts";
 import type { KitRole } from "../roles.ts";
 import { memoryBackendFromEnv } from "./backend.ts";
@@ -99,10 +100,6 @@ export function defaultRunGit(
     cwd,
     envOverlay ? { env: { ...process.env, ...envOverlay } } : {},
   );
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function pathExists(path: string): Promise<boolean> {

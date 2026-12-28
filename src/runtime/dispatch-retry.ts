@@ -18,6 +18,7 @@
  */
 
 import { errorMessage } from "../errors.ts";
+import { sleep as defaultSleep } from "../util/timeout.ts";
 
 /**
  * Answers that mean "the edge answered, badly" — the request may work again.
@@ -136,10 +137,6 @@ export type DispatchRetryOpts = {
 
 /** Calls one dispatch makes before it gives up: derived from the series. */
 export const DISPATCH_ATTEMPTS = DELAY_BOUNDS_MS.length + 1;
-
-function defaultSleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 /** The wait before retry `attempt`, jittered inside that step's upper half. */
 export function dispatchDelayMs(
