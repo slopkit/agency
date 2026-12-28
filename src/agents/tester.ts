@@ -10,6 +10,7 @@ import diagnosingBugs from "../skills/diagnosing-bugs/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import testing from "../skills/testing/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
+import { limitRunCost, roleDurability } from "./run-limits.ts";
 
 export function Tester(options?: { model?: string }) {
   const session = mountAgentRuntime("tester", options);
@@ -27,4 +28,6 @@ export function Tester(options?: { model?: string }) {
 }
 Tester.initialData = kitAgentInitialDataSchema;
 Tester.agentName = "tester";
+Tester.durability = roleDurability;
+limitRunCost(Tester);
 Tester.identity = identityForRole("tester")!;
