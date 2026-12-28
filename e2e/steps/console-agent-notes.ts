@@ -8,7 +8,7 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { json, listen } from "../support.ts";
 import { createConsoleHandler, type ConsoleDeps } from "../../relay/console/app.ts";
 import { createLiveTaskDeps } from "../../relay/console/live.ts";
 import {
@@ -39,35 +39,6 @@ const GITLAB_BASE = `/api/v4/projects/${PROJECT_ID}/merge_requests/${MR_IID}`;
 
 function state(ctx: Context): ConsoleState {
   return ctx.state as unknown as ConsoleState;
-}
-
-function json(res: ServerResponse, status: number, body: unknown): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(text),
-  });
-  res.end(text);
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    Promise.resolve(handler(req, res)).catch((error: unknown) => {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 async function gitlabServer(

@@ -9,7 +9,8 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { listen } from "../support.ts";
 import { createRelayRouter } from "../../relay/server.ts";
 import { createMemoryTenantStore } from "../../src/tenants/memory-store.ts";
 import type { ConsoleSession } from "../../relay/console/sessions.ts";
@@ -38,26 +39,6 @@ function state(ctx: Context): HostedState {
 
 function membershipPage(status: number, body: string, headers: Record<string, string> = {}): Reply {
   return { status, body, headers };
-}
-
-async function listen(
-  handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    Promise.resolve(handler(req, res)).catch((error: unknown) => {
-      res.writeHead(500, { "content-type": "text/plain" });
-      res.end(String(error));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("local fake server did not bind a port");
-  }
-  return {
-    url: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
-  };
 }
 
 /** GitHub's membership listing: page 1 by default, the next page when `page=2`. */

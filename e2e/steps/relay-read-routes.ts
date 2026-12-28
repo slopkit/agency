@@ -13,12 +13,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import http, { type IncomingHttpHeaders } from "node:http";
 import net from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const REPO_ROOT = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../..",
-);
+import { REPO_ROOT } from "../support.ts";
 
 const WEBHOOK_TOKEN = "hook-token";
 const RUNTIME_TOKEN = "rig-token";
