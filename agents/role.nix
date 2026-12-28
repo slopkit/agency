@@ -21,6 +21,10 @@ in
       layers.slopkit-feedback
     ];
     services.flue.env.FLUE_AGENT_MODULE = "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
+    # Rig's Flue server stops a run once its model calls cost this much (USD),
+    # keeping the total in the runtime's database, and calls the role module's
+    # `onRunCostLimit`, which posts one note on the MR (src/agents/run-limits.ts).
+    services.flue.env.FLUE_RUN_COST_LIMIT_USD = "1";
     # The ask layer's service. A template address, as the memory layer's are:
     # the runtime rebinds it per session.
     services.flue.env.ASK_MCP_URL = "http://127.0.0.1:7344/mcp";

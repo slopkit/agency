@@ -14,7 +14,7 @@ import tdd from "../skills/tdd/SKILL.md";
 import reviewing from "../skills/reviewing/SKILL.md";
 import reviewDocumentation from "../skills/review-documentation/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
-import { limitRunCost, roleDurability } from "./run-limits.ts";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 export function Reviewer(options?: { model?: string }) {
   const session = mountAgentRuntime("reviewer", options);
@@ -40,5 +40,5 @@ export function Reviewer(options?: { model?: string }) {
 Reviewer.initialData = kitAgentInitialDataSchema;
 Reviewer.agentName = "reviewer";
 Reviewer.durability = roleDurability;
-limitRunCost(Reviewer);
+export const onRunCostLimit = runCostLimitNote("reviewer");
 Reviewer.identity = identityForRole("reviewer")!;

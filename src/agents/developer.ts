@@ -15,7 +15,7 @@ import receivingCodeReview from "../skills/receiving-code-review/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import verification from "../skills/verification-before-completion/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
-import { limitRunCost, roleDurability } from "./run-limits.ts";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 export function Developer(options?: { model?: string }) {
   const session = mountAgentRuntime("developer", options);
@@ -43,5 +43,5 @@ export function Developer(options?: { model?: string }) {
 Developer.initialData = kitAgentInitialDataSchema;
 Developer.agentName = "developer";
 Developer.durability = roleDurability;
-limitRunCost(Developer);
+export const onRunCostLimit = runCostLimitNote("developer");
 Developer.identity = identityForRole("developer")!;
