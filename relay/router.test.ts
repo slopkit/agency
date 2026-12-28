@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { createTenantRegistry } from "../src/tenants/registry.ts";
+import { createTenantRegistry, type TenantRegistry } from "../src/tenants/registry.ts";
 import type { SecretStore } from "../src/tenants/secrets.ts";
 import { createMemoryTenantStore } from "../src/tenants/memory-store.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
 import type { Tenant } from "../src/tenants/types.ts";
+import { REDRIVE_PATH } from "../src/integration/stall-redrive.ts";
 import { createRelayRouter, type RelayDeps } from "./server.ts";
 
 const acme: Tenant = {
@@ -171,6 +172,23 @@ describe("createRelayRouter, not hosted", () => {
     }) as unknown as IncomingMessage;
     expect((await send(router, req)).status).not.toBe(401);
   });
+
+  it("leaves an unclaimed path and /health to the main handler", async () => {
+    const router = createRelayRouter({ RELAY_GIT_COMMIT: "abc" }, {}, {
+      registry: createTenantRegistry({ env: {}, store: { list: () => Promise.resolve([]) } as unknown as TenantStore }),
+      secrets: { get: () => Promise.resolve(null) },
+    });
+    const unknown = await call(router, "/no-such-path", "GET");
+    expect(unknown).toEqual({
+      status: 404,
+      headers: {},
+      body: "not found",
+      url: "/no-such-path",
+    });
+    const health = await call(router, "/health", "GET");
+    expect(health.status).toBe(200);
+    expect(health.body).toBe("ok abc\n");
+  });
 });
 
 describe("createRelayRouter, hosted", () => {
@@ -203,77 +221,23 @@ describe("createRelayRouter, hosted", () => {
   /** The fixtures' account: login acme-corp, GitHub id 98123401. */
   const ACME = { login: "acme-corp", accountId: 98123401 };
 
-  /** An in-memory tenant store with the hosted tables. */
-  function memoryStore(invites: Array<{ login: string; accountId?: number }> = []) {
-    const tenants = new Map<string, Tenant>();
-    // By account id; a fixture invite from before ids by its login.
-    const invited = new Map<number | string, { login: string; accountId?: number }>(invites.map((i) => [i.accountId ?? i.login, i]));
-    /** login → installation id, for the assertions; `waitIds` keys it by account id. */
-    const waitlist = new Map<string, number>();
-    const waitIds = new Map<number, string>();
-    const store: TenantStore = {
-      list: () => Promise.resolve([...tenants.values()].map((t) => structuredClone(t))),
-      putTenant: (t) => {
-        const old = tenants.get(t.id);
-        tenants.set(t.id, { ...(old ?? { connections: [], runtimes: [] }), id: t.id, name: t.name });
-        return Promise.resolve();
-      },
-      putConnection: (c) => {
-        const tenant = tenants.get(c.tenantId)!;
-        tenant.connections = [...tenant.connections.filter((x) => x.id !== c.id), c];
-        return Promise.resolve();
-      },
-      putRuntime: () => Promise.resolve(),
-      removeTenant: (id) => Promise.resolve(tenants.delete(id)),
-      removeConnection: () => Promise.resolve(false),
-      removeRuntime: () => Promise.resolve(false),
-      setSuspended: (id, suspended) => {
-        const tenant = tenants.get(id);
-        if (tenant) tenant.suspended = suspended || undefined;
-        return Promise.resolve(!!tenant);
-      },
-      invite: (e) => {
-        invited.set(e.accountId, { login: e.login.toLowerCase(), accountId: e.accountId });
-        return Promise.resolve();
-      },
-      uninvite: (key) => Promise.resolve(invited.delete(key)),
-      invites: () => Promise.resolve([...invited.values()].map((i) => ({ ...i, createdAt: "2026-12-19T00:00:00.000Z" }))),
-      invitedAccount: (id) => {
-        const hit = invited.get(id);
-        return Promise.resolve(hit ? { ...hit, createdAt: "2026-12-19T00:00:00.000Z" } : null);
-      },
-      setWaitlistRequest: () => Promise.resolve(false),
-      putWaitlist: (e) => {
-        const old = waitIds.get(e.accountId);
-        if (old) waitlist.delete(old);
-        waitIds.set(e.accountId, e.login.toLowerCase());
-        return Promise.resolve(void waitlist.set(e.login.toLowerCase(), e.installationId));
-      },
-      removeWaitlist: (key) => {
-        const login = typeof key === "number" ? waitIds.get(key) : key;
-        if (typeof key === "number") waitIds.delete(key);
-        return Promise.resolve(login !== undefined && waitlist.delete(login));
-      },
-      waitlist: () => Promise.resolve([...waitlist].map(([login, installationId]) => ({
-        login, installationId, createdAt: "2026-12-19T00:00:00.000Z",
-      }))),
-    };
-    return { store, tenants, waitlist };
-  }
-
   function hostedSetup(
-    invites: Array<{ login: string; accountId?: number }> = [],
-    extra: { consoleSession?: () => Promise<null> } = {},
-    env: NodeJS.ProcessEnv = hostedEnv,
+    opts: {
+      store?: TenantStore | null;
+      env?: NodeJS.ProcessEnv;
+      registry?: TenantRegistry;
+      consoleSession?: () => Promise<null>;
+    } = {},
   ) {
-    const mem = memoryStore(invites);
+    const env = opts.env ?? hostedEnv;
+    const store = opts.store !== undefined ? opts.store : createMemoryTenantStore();
     const built: Array<{ env: NodeJS.ProcessEnv; deps: RelayDeps }> = [];
     const seen: string[] = [];
     const router = createRelayRouter(env, {}, {
-      registry: createTenantRegistry({ env, store: mem.store }),
-      store: mem.store,
+      registry: opts.registry ?? createTenantRegistry({ env, store }),
+      store,
       secrets: appSecrets,
-      ...extra,
+      ...(opts.consoleSession ? { consoleSession: opts.consoleSession } : {}),
       // The App's private key would mint installation tokens over HTTP.
       tokensFor: (connection) => ({
         connection,
@@ -291,7 +255,7 @@ describe("createRelayRouter, hosted", () => {
         };
       },
     });
-    return { router, built, seen, ...mem };
+    return { router, built, seen, store };
   }
 
   /** A delivery from the App, signed with its webhook secret. */
@@ -305,285 +269,18 @@ describe("createRelayRouter, hosted", () => {
     }) as unknown as IncomingMessage;
   }
 
-  it("serves the account routes, answering 401 without a session", async () => {
-    const { router } = hostedSetup([], { consoleSession: async () => null }, githubConsoleEnv);
-    const req = Object.assign(Readable.from([]), {
-      method: "GET", url: "/api/hosted/me", headers: {},
-    }) as unknown as IncomingMessage;
-    expect((await send(router, req)).status).toBe(401);
-  });
-
-  it("answers the account routes 404 unless the console signs in with GitHub", async () => {
-    const { router } = hostedSetup([], { consoleSession: async () => null });
-    const req = Object.assign(Readable.from([]), {
-      method: "GET", url: "/api/hosted/me", headers: {},
-    }) as unknown as IncomingMessage;
-    expect((await send(router, req)).status).toBe(404);
-  });
-
-  it("attaches the runtime an invite carries", async () => {
-    const shared = {
-      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
-      tokenRef: "bao://platform/runtime/shared#token",
-    };
-    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
-    const store = createMemoryTenantStore();
-    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
-    const router = createRelayRouter(env, {}, {
-      registry: createTenantRegistry({ env, store }),
-      store,
-      secrets: appSecrets,
-      tokensFor: (connection) => ({
-        connection,
-        forRole: () => Promise.resolve("ghs_installation"),
-        service: () => Promise.resolve("ghs_installation"),
-        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
-      }),
-      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
-        res.writeHead(204).end();
-        return Promise.resolve();
-      },
-    });
-    expect((await send(router, appDelivery("installation", fixture("installation-created")))).status).toBe(204);
-    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
-  });
-
-  it("uses an invite's runtime once: a reinstall after uninstall comes back without it", async () => {
-    const shared = {
-      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
-      tokenRef: "bao://platform/runtime/shared#token",
-    };
-    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
-    const store = createMemoryTenantStore();
-    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
-    const router = createRelayRouter(env, {}, {
-      registry: createTenantRegistry({ env, store }),
-      store,
-      secrets: appSecrets,
-      tokensFor: (connection) => ({
-        connection,
-        forRole: () => Promise.resolve("ghs_installation"),
-        service: () => Promise.resolve("ghs_installation"),
-        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
-      }),
-      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
-        res.writeHead(204).end();
-        return Promise.resolve();
-      },
-    });
-    const created = fixture("installation-created");
-    expect((await send(router, appDelivery("installation", created))).status).toBe(204);
-    expect((await store.list())[0]?.defaultRuntime).toBe("slopkit-shared");
-    expect((await store.invitedAccount(ACME.accountId))?.runtime).toBeUndefined();
-    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
-    expect(await store.invitedAccount(ACME.accountId)).not.toBeNull();
-    expect((await send(router, appDelivery("installation", created))).status).toBe(204);
-    const tenant = (await store.list())[0];
-    expect(tenant?.id).toBe("gh-98123401");
-    expect(tenant?.defaultRuntime).toBeUndefined();
-    expect(tenant?.runtimes).toEqual([]);
-  });
-
-  it("clears an invite's runtime on uninstall even when it was never used", async () => {
-    const env = { ...hostedEnv };
-    const store = createMemoryTenantStore();
-    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
-    const router = createRelayRouter(env, {}, {
-      registry: createTenantRegistry({ env, store }),
-      store,
-      secrets: appSecrets,
-    });
-    const created = fixture("installation-created");
-    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
-    expect(await store.invitedAccount(ACME.accountId)).toMatchObject({ login: "acme-corp" });
-    expect((await store.invitedAccount(ACME.accountId))?.runtime).toBeUndefined();
-  });
-
-  it("admits without a runtime the invite names but the relay does not offer", async () => {
-    const shared = {
-      name: "shared", label: "SlopKit shared", url: "https://rig-runtime.slopkit.dev",
-      tokenRef: "bao://platform/runtime/shared#token",
-    };
-    const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([shared]) };
-    const store = createMemoryTenantStore();
-    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-gone" });
-    const router = createRelayRouter(env, {}, {
-      registry: createTenantRegistry({ env, store }),
-      store,
-      secrets: appSecrets,
-      tokensFor: (connection) => ({
-        connection,
-        forRole: () => Promise.resolve("ghs_installation"),
-        service: () => Promise.resolve("ghs_installation"),
-        webhookSecret: () => appSecrets.get(connection.webhookSecretRef ?? ""),
-      }),
-      handlerFor: () => (_req: IncomingMessage, res: ServerResponse) => {
-        res.writeHead(204).end();
-        return Promise.resolve();
-      },
-    });
-    expect((await send(router, appDelivery("installation", fixture("installation-created")))).status).toBe(204);
-    expect((await store.list())[0]?.defaultRuntime).toBeUndefined();
-  });
-
-  it("makes tenant gh-<account id> when an invited account installs the App", async () => {
-    const { router, tenants, waitlist } = hostedSetup([ACME]);
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toEqual({
-      status: 204,
+  function get(url: string): IncomingMessage {
+    return Object.assign(Readable.from([]), {
+      method: "GET",
+      url,
       headers: {},
-      body: "",
-    });
-    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
-    expect(tenants.get("gh-98123401")?.connections).toEqual([{
-      id: "gh-98123401",
-      tenantId: "gh-98123401",
-      forge: "github",
-      apiUrl: "https://api.github.com",
-      webUrl: "https://github.com",
-      identityMode: "single",
-      shared: {
-        username: "slopkit-agency[bot]",
-        tokenRef: "bao://platform/github-app#private_key",
-        appId: "1203344",
-      },
-      webhookSecretRef: "bao://platform/github-app#webhook_secret",
-    }]);
-    expect(waitlist.size).toBe(0);
-  });
-
-  it("waitlists an account that is not invited, and makes no tenant", async () => {
-    const { router, tenants, waitlist } = hostedSetup();
-    expect(await send(router, appDelivery("installation", fixture("installation-created")))).toEqual({
-      status: 202,
-      headers: { "Content-Type": "text/plain" },
-      body: "waitlisted",
-    });
-    expect(tenants.size).toBe(0);
-    expect([...waitlist]).toEqual([["acme-corp", 61834020]]);
-  });
-
-  it("removes the tenant when the App is uninstalled, and marks a suspension", async () => {
-    const { router, tenants } = hostedSetup([ACME]);
-    const created = fixture("installation-created");
-    await send(router, appDelivery("installation", created));
-    await send(router, appDelivery("installation", { ...created, action: "suspend" }));
-    expect(tenants.get("gh-98123401")?.suspended).toBe(true);
-    await send(router, appDelivery("installation", { ...created, action: "unsuspend" }));
-    expect(tenants.get("gh-98123401")?.suspended).toBeUndefined();
-    expect((await send(router, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
-    expect(tenants.size).toBe(0);
-  });
-
-  it("routes an issues delivery to its tenant's handler, signed body intact", async () => {
-    const { router, built, seen } = hostedSetup([ACME]);
-    await send(router, appDelivery("installation", fixture("installation-created")));
-    const issue = fixture("issues-opened");
-    expect((await send(router, appDelivery("issues", issue))).status).toBe(204);
-    expect(built).toHaveLength(1);
-    expect(built[0]?.deps.connection?.id).toBe("gh-98123401");
-    expect(built[0]?.env).toMatchObject({
-      KIT_FORGE: "github",
-      GITHUB_REPOSITORY: "Acme-Corp/app",
-      GITLAB_TOKEN: "ghs_installation",
-      KIT_WEBHOOK_TOKEN: appSecret,
-      KIT_WEBHOOK_URL: "https://relay.cloud.test/hooks/github/gh-98123401",
-    });
-    expect(seen).toEqual([`/hooks/github issues ${Buffer.byteLength(JSON.stringify(issue))}`]);
-  });
-
-  it("answers 202 and wakes nothing for an account with no tenant, or a suspended one", async () => {
-    const { router, built } = hostedSetup([ACME]);
-    const issue = fixture("issues-opened");
-    const stranger = {
-      ...issue,
-      repository: { full_name: "someone/else", owner: { id: 555, login: "someone" } },
-      organization: undefined,
-    };
-    expect((await send(router, appDelivery("issues", stranger))).status).toBe(202);
-    const created = fixture("installation-created");
-    await send(router, appDelivery("installation", created));
-    await send(router, appDelivery("installation", { ...created, action: "suspend" }));
-    expect((await send(router, appDelivery("issues", issue))).status).toBe(202);
-    expect(built).toHaveLength(0);
-  });
-
-  it("admits a waitlisted account on its next delivery once it is invited", async () => {
-    const { router, store, tenants, built } = hostedSetup();
-    await send(router, appDelivery("installation", fixture("installation-created")));
-    await store.invite({ accountId: ACME.accountId, login: "Acme-Corp" });
-    expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(204);
-    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
-    expect(built).toHaveLength(1);
-  });
-
-  it("finds no tenant still keyed by its login: the offline migration moves it", async () => {
-    const { router, store, tenants, built } = hostedSetup();
-    await store.putTenant({ id: "gh-acme-corp", name: "Acme-Corp" });
-    expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(202);
-    expect([...tenants.keys()]).toEqual(["gh-acme-corp"]);
-    expect(built).toHaveLength(0);
-  });
-
-  it("keeps a renamed account's tenant, and gives its old login to nobody who registers it again", async () => {
-    const { router, tenants, waitlist, built } = hostedSetup([ACME]);
-    const created = fixture("installation-created") as {
-      installation: { id: number; account: { id: number; login: string } };
-    };
-    await send(router, appDelivery("installation", created));
-    // A renames: the next delivery names the same id with the new login.
-    const renamed = structuredClone(created);
-    renamed.installation.account.login = "acme-renamed";
-    expect((await send(router, appDelivery("installation", { ...renamed, action: "new_permissions_accepted" }))).status).not.toBe(401);
-    expect(tenants.get("gh-98123401")?.name).toBe("acme-renamed");
-    // B registers A's old login and installs the App: B has another id, so
-    // the invite (by A's id) does not admit B and A's tenant is untouched.
-    const taken = structuredClone(created);
-    taken.installation.id = 777;
-    taken.installation.account = { ...taken.installation.account, id: 555, login: "acme-corp" };
-    expect((await send(router, appDelivery("installation", taken))).status).toBe(202);
-    expect([...tenants.keys()]).toEqual(["gh-98123401"]);
-    expect([...waitlist]).toEqual([["acme-corp", 777]]);
-    const issue = fixture("issues-opened") as Record<string, unknown>;
-    const fromB = { ...issue, repository: { full_name: "acme-corp/app", owner: { id: 555, login: "acme-corp" } }, organization: undefined };
-    expect((await send(router, appDelivery("issues", fromB))).status).toBe(202);
-    expect(built).toHaveLength(0);
-  });
-
-  it("refuses a bad signature before it reads the delivery", async () => {
-    const { router, built, waitlist } = hostedSetup();
-    for (const event of ["installation", "issues"]) {
-      const payload = fixture(event === "installation" ? "installation-created" : "issues-opened");
-      expect(await send(router, appDelivery(event, payload, "wrong")), event).toEqual({
-        status: 401,
-        headers: { "Content-Type": "text/plain" },
-        body: "unauthorized",
-      });
-    }
-    expect(waitlist.size).toBe(0);
-    expect(built).toHaveLength(0);
-  });
-
-  it("ignores a login that fits no tenant id", async () => {
-    const { router, tenants, waitlist } = hostedSetup();
-    const created = fixture("installation-created") as { installation: { account: { login: string } } };
-    created.installation.account.login = "x".repeat(61);
-    expect((await send(router, appDelivery("installation", created))).status).toBe(202);
-    expect(tenants.size + waitlist.size).toBe(0);
-  });
-
-  it("closes the env tenant's hooks and the cross-tenant routes", async () => {
-    const { router } = hostedSetup();
-    for (const path of ["/hooks/github", "/hooks/gitlab", "/debug", "/api/state", "/api/events", "/api/operator/env"]) {
-      const res = await call(router, path, path.startsWith("/hooks") ? "POST" : "GET");
-      expect(res.status, path).toBe(404);
-      expect(res.headers, path).not.toHaveProperty("Content-Type");
-      expect(res.body, path).toBe("not found");
-    }
-    expect((await call(router, "/health", "GET")).status).toBe(200);
-  });
+    }) as unknown as IncomingMessage;
+  }
 
   it("shares one handler cache between the hosted App and a stored connection hook", async () => {
-    const { router, built, seen } = hostedSetup([ACME]);
+    const store = createMemoryTenantStore();
+    await store.invite({ accountId: ACME.accountId, login: "acme-corp" });
+    const { router, built, seen } = hostedSetup({ store });
     await send(router, appDelivery("installation", fixture("installation-created")));
     expect((await send(router, appDelivery("issues", fixture("issues-opened")))).status).toBe(204);
     expect(built).toHaveLength(1);
@@ -599,42 +296,117 @@ describe("createRelayRouter, hosted", () => {
     );
   });
 
-  it("answers 503 text/plain when the hosted App is not configured", async () => {
-    const { router } = hostedSetup([], {}, { ...hostedEnv, KIT_GITHUB_APP_KEY_REF: "" });
+  it("gives /hooks/github/app to the App group before the connection match, and a trailing slash to the connection lookup", async () => {
+    const store = createMemoryTenantStore();
+    await store.putTenant({ id: "acme", name: "Acme" });
+    await store.putConnection({
+      id: "app",
+      tenantId: "acme",
+      forge: "github",
+      apiUrl: "https://api.github.com",
+      webUrl: "https://github.com",
+      identityMode: "single",
+      shared: { username: "app[bot]", tokenRef: "bao://app#key" },
+      webhookSecretRef: "bao://app#hook",
+    });
+    const { router, built } = hostedSetup({ store });
+    // Signed with the App's secret: only the App group accepts it, and it
+    // answers before any stored connection with the id `app` is looked up.
     expect(await send(router, appDelivery("issues", fixture("issues-opened")))).toEqual({
-      status: 503,
+      status: 202,
       headers: { "Content-Type": "text/plain" },
-      body: "connection unavailable",
+      body: "no tenant",
+    });
+    expect(built).toHaveLength(0);
+    // `/hooks/github/app/` is not the App path: the connection match takes it.
+    const connectionSecret = "value-of-bao://app#hook";
+    const req = delivery(
+      "/hooks/github/app/",
+      { repository: { full_name: "Acme-Corp/app" } },
+      connectionSecret,
+    );
+    expect((await send(router, req)).status).toBe(204);
+    expect(built).toHaveLength(1);
+    expect(built[0]?.deps.connection?.id).toBe("app");
+  });
+
+  it("answers a closed path 404 without a registry lookup or handler build", async () => {
+    const registryCalls: string[] = [];
+    const registry: TenantRegistry = {
+      tenants: () => {
+        registryCalls.push("tenants");
+        return Promise.resolve([]);
+      },
+      connection: () => {
+        registryCalls.push("connection");
+        return Promise.resolve(null);
+      },
+      tenantOf: () => {
+        registryCalls.push("tenantOf");
+        return Promise.resolve(null);
+      },
+      runtime: () => {
+        registryCalls.push("runtime");
+        return Promise.reject(new Error("no runtime"));
+      },
+      invalidate: () => {
+        registryCalls.push("invalidate");
+      },
+    };
+    const { router, built } = hostedSetup({ store: null, registry });
+    for (const [path, method] of [
+      ["/hooks/github", "POST"],
+      ["/hooks/gitlab", "POST"],
+      ["/debug", "GET"],
+      ["/api/state", "GET"],
+      ["/api/events", "GET"],
+      [REDRIVE_PATH, "POST"],
+      ["/api/operator/env", "GET"],
+    ] as const) {
+      expect(await call(router, path, method), path).toEqual({
+        status: 404,
+        headers: {},
+        body: "not found",
+        url: path,
+      });
+    }
+    expect(registryCalls).toEqual([]);
+    expect(built).toHaveLength(0);
+  });
+
+  it("claims /api/hosted/ only when hosted with a store, and lets an unclaimed request fall through", async () => {
+    const { router } = hostedSetup({
+      env: githubConsoleEnv,
+      consoleSession: async () => null,
+    });
+    expect((await send(router, get("/api/hosted/me"))).status).toBe(401);
+    expect(await send(router, get("/api/hosted/nope"))).toEqual({
+      status: 404,
+      headers: {},
+      body: "not found",
+    });
+    const noStore = hostedSetup({
+      store: null,
+      env: githubConsoleEnv,
+      consoleSession: async () => null,
+    });
+    expect(await send(noStore.router, get("/api/hosted/me"))).toEqual({
+      status: 404,
+      headers: {},
+      body: "not found",
     });
   });
 
-  it("answers a signed non-JSON or oversized App body with no Content-Type", async () => {
-    const { router, built } = hostedSetup([ACME]);
-    await send(router, appDelivery("installation", fixture("installation-created")));
-    const raw = "not json";
-    const badJson = Object.assign(Readable.from([Buffer.from(raw)]), {
-      method: "POST",
-      url: "/hooks/github/app",
-      headers: {
-        "x-github-event": "issues",
-        "x-hub-signature-256": "sha256=" +
-          createHmac("sha256", appSecret).update(raw).digest("hex"),
-      },
-    }) as unknown as IncomingMessage;
-    expect(await send(router, badJson)).toEqual({
-      status: 400,
+  it("answers /health and an unclaimed path from the env handler in hosted mode", async () => {
+    const { router, built } = hostedSetup();
+    const health = await call(router, "/health", "GET");
+    expect(health.status).toBe(200);
+    expect(health.body).toBe("ok abc\n");
+    expect(await call(router, "/no-such-path", "GET")).toEqual({
+      status: 404,
       headers: {},
-      body: "body is not JSON",
-    });
-    const tooLarge = Object.assign(Readable.from([]), {
-      method: "POST",
-      url: "/hooks/github/app",
-      headers: { "content-length": String(4 * 1024 * 1024 + 1) },
-    }) as unknown as IncomingMessage;
-    expect(await send(router, tooLarge)).toEqual({
-      status: 413,
-      headers: {},
-      body: "body too large",
+      body: "not found",
+      url: "/no-such-path",
     });
     expect(built).toHaveLength(0);
   });

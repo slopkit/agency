@@ -17,3 +17,13 @@ Feature: Relay read routes
     Given a relay started with its webhook token and runtime token
     When a client posts to the GitHub App hook path
     Then the GitHub App hook path answers not found without a content type
+
+  Scenario: A hosted relay answers its closed paths and the App hook from their own routes
+    Given a hosted relay started with its webhook token and runtime token
+    When a client asks a hosted relay for its closed paths, the App hook, health and an unclaimed account route
+    Then each closed path answers not found without a content type
+    And a non-POST App hook answers not found without a content type
+    And an unconfigured App hook delivery answers connection unavailable as plain text
+    And the App hook with a trailing slash falls through to not found without a content type
+    And an account route without a store falls through to not found without a content type
+    And health answers plain text without a session gate
