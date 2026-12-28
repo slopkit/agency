@@ -11,7 +11,11 @@ import {
 import type { PreflightDecision } from "../src/agent-ci/preflight.ts";
 import { consumeColdStartHint } from "../src/relay/cold-start.ts";
 import { gitlabEnvConfig } from "../src/gitlab/env.ts";
-import { cloneDepthForRole, resolveJobClone } from "../src/relay/clone.ts";
+import {
+  cloneDepthForRole,
+  resolveJobClone,
+  type CloneUrlCache,
+} from "../src/relay/clone.ts";
 import { forgeFromEnv, forgeKindFromEnv, gitHubRepoOf } from "../src/forge/from-env.ts";
 import { forgeText } from "../src/forge/vocabulary.ts";
 import { utcDay } from "../src/util/day.ts";
@@ -1158,6 +1162,9 @@ async function dispatchWork(
       return { id: "skip", action: "skip" };
     }
     prompt = decision.message;
+    if (decision.sourceBranch) {
+      work = { ...work, sourceBranch: decision.sourceBranch };
+    }
     // Which explicit request unlocked the latch, when one did: a pipeline
     // result, the re-drive and the operator's mention all pass it, and a reader
     // has to be able to tell a nightly wake from a person's.
@@ -1293,6 +1300,7 @@ export function transcriptReaderFromEnv(
 export async function resolveCloneFromEnv(
   work: AgentWork,
   env: NodeJS.ProcessEnv = process.env,
+  cloneUrls?: CloneUrlCache,
 ): Promise<{ cloneUrl: string; branch: string }> {
   const { apiUrl, token } = gitlabEnvConfig(env);
   if (!token) {
@@ -1310,6 +1318,8 @@ export async function resolveCloneFromEnv(
     token,
     branch,
     ...(work.defaultBranch ? { defaultBranch: work.defaultBranch } : {}),
+    ...(work.sourceBranch ? { sourceBranch: work.sourceBranch } : {}),
+    ...(cloneUrls ? { cloneUrls } : {}),
   });
 }
 

@@ -32,6 +32,12 @@ export function cloneDepthForRole(role: string): number | undefined {
   return FULL_HISTORY_ROLES.has(role) ? 0 : undefined;
 }
 
+/** Clone URLs by API URL and project id; the caller owns lifetime and expiry. */
+export type CloneUrlCache = {
+  get(key: string): string | undefined;
+  set(key: string, cloneUrl: string): void;
+};
+
 export type ResolveJobCloneOpts = {
   projectId: string;
   mrIid: number;
@@ -41,11 +47,16 @@ export type ResolveJobCloneOpts = {
   branch?: "source" | "target";
   /** A wake with no MR (the sweep): clone this branch instead of a source branch. */
   defaultBranch?: string;
+  /** The source branch when the caller already read the MR; saves that read. */
+  sourceBranch?: string;
+  /** Saves the project read while an entry holds. */
+  cloneUrls?: CloneUrlCache;
   fetchFn?: typeof fetch;
 };
 
 /**
- * GET project `http_url_to_repo` and MR source or target branch.
+ * GET project `http_url_to_repo` and MR source or target branch, skipping the
+ * read whose answer the caller already holds.
  * Injectable fetch for unit tests.
  */
 export async function resolveJobClone(
@@ -59,27 +70,36 @@ export async function resolveJobClone(
   };
   const projectPath = `/projects/${encodeURIComponent(opts.projectId)}`;
 
-  const projectRes = await gitlabFetch({ ...call, path: projectPath });
-  if (!projectRes.ok) {
-    throw new Error(
-      `resolveJobClone project: ${projectRes.status} ${await projectRes.text()}`,
-    );
+  // Project ids repeat across GitLab servers, so the server is part of the key.
+  const cacheKey = [opts.apiUrl, opts.projectId].join(" ");
+  let cloneUrl = opts.cloneUrls?.get(cacheKey) ?? "";
+  let defaultBranch = opts.defaultBranch;
+  if (!cloneUrl || (opts.mrIid <= 0 && !defaultBranch)) {
+    const projectRes = await gitlabFetch({ ...call, path: projectPath });
+    if (!projectRes.ok) {
+      throw new Error(
+        `resolveJobClone project: ${projectRes.status} ${await projectRes.text()}`,
+      );
+    }
+    const project = await projectRes.json() as {
+      http_url_to_repo?: string;
+      default_branch?: string;
+    };
+    cloneUrl = (project.http_url_to_repo || "").trim();
+    if (cloneUrl) opts.cloneUrls?.set(cacheKey, cloneUrl);
+    defaultBranch ||= project.default_branch;
   }
-  const project = await projectRes.json() as {
-    http_url_to_repo?: string;
-    default_branch?: string;
-  };
-  const cloneUrl = (project.http_url_to_repo || "").trim();
 
   if (opts.mrIid <= 0) {
-    const branch = (
-      opts.defaultBranch ||
-      project.default_branch ||
-      ""
-    ).trim();
+    const branch = (defaultBranch || "").trim();
     if (!cloneUrl) throw new Error("resolveJobClone: missing http_url_to_repo");
     if (!branch) throw new Error("resolveJobClone: missing default_branch");
     return { cloneUrl, branch };
+  }
+
+  const prefer = opts.branch ?? "source";
+  if (prefer === "source" && opts.sourceBranch && cloneUrl) {
+    return { cloneUrl, branch: opts.sourceBranch };
   }
 
   const mrRes = await gitlabFetch({
@@ -95,7 +115,6 @@ export async function resolveJobClone(
     source_branch?: string;
     target_branch?: string;
   };
-  const prefer = opts.branch ?? "source";
   const rawBranch = prefer === "target" ? mr.target_branch : mr.source_branch;
   const branch = (rawBranch ?? "").trim();
   if (!cloneUrl) throw new Error("resolveJobClone: missing http_url_to_repo");

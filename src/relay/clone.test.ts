@@ -121,17 +121,115 @@ describe("resolveJobClone", () => {
     for (const signal of signals) expect(signal).toBeInstanceOf(AbortSignal);
   });
 
+  it("reads nothing with a known source branch and a cached clone URL", async () => {
+    const fetchFn = mockProjectAndMr({
+      source_branch: "feature/x",
+      target_branch: "main",
+    });
+    const opts = {
+      projectId: "42",
+      mrIid: 7,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      sourceBranch: "feature/x",
+      cloneUrls: new Map<string, string>(),
+      fetchFn: fetchFn as typeof fetch,
+    };
+    const expected = {
+      cloneUrl: "https://gitlab.example/g/p.git",
+      branch: "feature/x",
+    };
+
+    expect(await resolveJobClone(opts)).toEqual(expected);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(await resolveJobClone(opts)).toEqual(expected);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the target branch even when the source branch is known", async () => {
+    const fetchFn = mockProjectAndMr({
+      source_branch: "spec/demo",
+      target_branch: "release",
+    });
+
+    const result = await resolveJobClone({
+      projectId: "42",
+      mrIid: 7,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      branch: "target",
+      sourceBranch: "spec/demo",
+      fetchFn: fetchFn as typeof fetch,
+    });
+
+    expect(result.branch).toBe("release");
+  });
+
+  it("keeps two servers with the same project id apart", async () => {
+    const fetchFn = vi.fn(async (url: string) =>
+      new Response(
+        JSON.stringify({
+          http_url_to_repo: `https://${new URL(url).host}/g/p.git`,
+        }),
+        { status: 200 },
+      )
+    );
+    const cloneUrls = new Map<string, string>();
+    const cloneFrom = async (host: string) =>
+      (await resolveJobClone({
+        projectId: "42",
+        mrIid: 7,
+        apiUrl: `https://${host}/api/v4`,
+        token: "tok",
+        sourceBranch: "feature/x",
+        cloneUrls,
+        fetchFn: fetchFn as typeof fetch,
+      })).cloneUrl;
+
+    for (let round = 0; round < 2; round++) {
+      expect(await cloneFrom("one.example")).toBe("https://one.example/g/p.git");
+      expect(await cloneFrom("two.example")).toBe("https://two.example/g/p.git");
+    }
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("still reads a default branch nobody named when the clone URL is cached", async () => {
+    const fetchFn = vi.fn(async () =>
+      new Response(
+        JSON.stringify({
+          http_url_to_repo: "https://gitlab.example/g/p.git",
+          default_branch: "trunk",
+        }),
+        { status: 200 },
+      )
+    );
+    const opts = {
+      projectId: "42",
+      mrIid: 0,
+      apiUrl: "https://gitlab.example/api/v4",
+      token: "tok",
+      cloneUrls: new Map<string, string>(),
+      fetchFn: fetchFn as typeof fetch,
+    };
+
+    await resolveJobClone(opts);
+    expect((await resolveJobClone(opts)).branch).toBe("trunk");
+  });
+
   it("throws when project fetch fails", async () => {
     const fetchFn = vi.fn(async () => new Response("nope", { status: 403 }));
+    const cloneUrls = new Map<string, string>();
     await expect(
       resolveJobClone({
         projectId: "1",
         mrIid: 1,
         apiUrl: "https://gitlab.example/api/v4",
         token: "tok",
+        cloneUrls,
         fetchFn: fetchFn as typeof fetch,
       }),
     ).rejects.toThrow(/resolveJobClone project/);
+    expect(cloneUrls.size).toBe(0);
   });
 });
 

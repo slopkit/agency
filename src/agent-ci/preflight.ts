@@ -113,7 +113,13 @@ export type RedrivePreflight = {
 
 export type PreflightDecision =
   | { skip: true; reason: string }
-  | { skip: false; message: string; priorSuccessAt: string | null };
+  | {
+    skip: false;
+    message: string;
+    priorSuccessAt: string | null;
+    /** The MR's source branch, so the clone need not read the MR again. */
+    sourceBranch?: string;
+  };
 
 const MR_NOTES_PROMPT_MAX = 50;
 
@@ -281,6 +287,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
   return {
     skip: false,
     priorSuccessAt: prior?.createdAt ?? null,
+    ...(input.mr.sourceBranch ? { sourceBranch: input.mr.sourceBranch } : {}),
     message: buildAgentMessage({
       baseMessage: input.baseMessage,
       role: input.role,
