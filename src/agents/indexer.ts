@@ -12,7 +12,7 @@ import { createToolsForRole } from "@slopkit/agency/tools";
 import { indexerDailyBriefing } from "../runtime/daily-briefings.ts";
 import indexer from "../skills/indexer/SKILL.md";
 import { useLayerSkill } from "../skills/layer-skill.ts";
-import { limitRunCost, roleDurability } from "./run-limits.ts";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 /**
  * A mention is a correction to one page, not a daily run. Telling a session
@@ -60,5 +60,5 @@ export function Indexer(options?: { model?: string }) {
 Indexer.initialData = indexerInitialDataSchema;
 Indexer.agentName = "indexer";
 Indexer.durability = roleDurability;
-limitRunCost(Indexer);
+export const onRunCostLimit = runCostLimitNote("indexer");
 Indexer.identity = identityForRole("indexer")!;

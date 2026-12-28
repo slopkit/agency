@@ -11,7 +11,7 @@ import {
 import { useLayerSkill } from "../skills/layer-skill.ts";
 import guardianSkill from "../skills/guardian/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
-import { limitRunCost, roleDurability } from "./run-limits.ts";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 /**
  * The standing instruction for a `kit::protector` MR wake.
@@ -45,5 +45,5 @@ export function Guardian(options?: { model?: string }) {
 Guardian.initialData = guardianInitialDataSchema;
 Guardian.agentName = "guardian";
 Guardian.durability = roleDurability;
-limitRunCost(Guardian);
+export const onRunCostLimit = runCostLimitNote("guardian");
 Guardian.identity = identityForRole("guardian")!;

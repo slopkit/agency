@@ -12,7 +12,7 @@ import planning from "../skills/planning/SKILL.md";
 import qualityBar from "../skills/quality-bar/SKILL.md";
 import tdd from "../skills/tdd/SKILL.md";
 import mrDescription from "../skills/mr-description/SKILL.md";
-import { limitRunCost, roleDurability } from "./run-limits.ts";
+import { roleDurability, runCostLimitNote } from "./run-limits.ts";
 
 export function Planner(options?: { model?: string }) {
   const session = mountAgentRuntime("planner", options);
@@ -35,5 +35,5 @@ export function Planner(options?: { model?: string }) {
 Planner.initialData = kitAgentInitialDataSchema;
 Planner.agentName = "planner";
 Planner.durability = roleDurability;
-limitRunCost(Planner);
+export const onRunCostLimit = runCostLimitNote("planner");
 Planner.identity = identityForRole("planner")!;
