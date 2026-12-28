@@ -99,14 +99,7 @@ function call() {
   return {
     ...adminToken(),
     apiUrl: gitlabApiUrl(process.env, "pipeline"),
-    fetchFn: apiFetch,
   };
-}
-
-/** Test seam: one fetch for every API call, so a test can stub the instance. */
-let apiFetch: typeof fetch = (...args) => fetch(...args);
-export function setApiFetch(fn: typeof fetch): void {
-  apiFetch = fn;
 }
 
 async function api(

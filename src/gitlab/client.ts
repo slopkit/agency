@@ -26,6 +26,11 @@ const DEFAULT_PAGE_SIZE = 100;
 /** The diff list length at which a compare response may have been capped. */
 const COMPARE_DIFF_CAP = 1000;
 
+/** GitLab omits `labels` on an MR with none; every client read returns a list. */
+function withLabels(mr: GitLabMr): GitLabMr {
+  return { ...mr, labels: mr.labels ?? [] };
+}
+
 export type GitLabClientConfig = {
   apiUrl: string;
   projectId: string;
@@ -330,7 +335,7 @@ export class GitLabClient {
       `/merge_requests/${mrIid}`,
       { error: `get MR !${mrIid}` },
     );
-    return { ...mr!, labels: mr!.labels ?? [] };
+    return withLabels(mr!);
   }
 
   /**
@@ -820,7 +825,7 @@ export class GitLabClient {
         `&with_merge_status_recheck=true`,
       { error: "list open MRs" },
     );
-    return items.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+    return items.map(withLabels);
   }
 
   /**
@@ -875,7 +880,7 @@ export class GitLabClient {
   ): Promise<GitLabMrWindow> {
     const walked = await this.pages<GitLabMr>(query, opts);
     return {
-      items: walked.items.map((mr) => ({ ...mr, labels: mr.labels ?? [] })),
+      items: walked.items.map(withLabels),
       pages: walked.pages,
       truncated: walked.truncated,
     };
@@ -903,7 +908,7 @@ export class GitLabClient {
         `&per_page=${perPage}&page=1`,
       { error: "list merged MRs" },
     ) ?? [];
-    return batch.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+    return batch.map(withLabels);
   }
 
   /**
@@ -938,7 +943,7 @@ export class GitLabClient {
       );
       pages += read.pages;
       for (const mr of read.items) {
-        byIid.set(mr.iid, { ...mr, labels: mr.labels ?? [] });
+        byIid.set(mr.iid, withLabels(mr));
       }
     }
     return { mrs: [...byIid.values()], pages };
@@ -960,7 +965,7 @@ export class GitLabClient {
         "&state=all&per_page=20",
       { error: `list MRs for branch ${branch}` },
     );
-    return (data ?? []).map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+    return (data ?? []).map(withLabels);
   }
 
   /** Every MR in any state, for the console's spec tree. */
@@ -1053,7 +1058,7 @@ export class GitLabClient {
     if (commitMrs.ok) {
       const list = await commitMrs.json() as GitLabMr[];
       const merged = list.find((m) => m.state === "merged");
-      if (merged) return { ...merged, labels: merged.labels ?? [] };
+      if (merged) return withLabels(merged);
     }
     return null;
   }
@@ -1096,7 +1101,7 @@ export class GitLabClient {
       `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
       { error: "commit merge requests" },
     ) ?? [];
-    return list.map((mr) => ({ ...mr, labels: mr.labels ?? [] }));
+    return list.map(withLabels);
   }
 
   async listMergeRequestPipelines(

@@ -59,10 +59,6 @@ export function markerTargetLabel(target: MarkerTarget | null): string {
  * without this filter would let whichever role finished first silence every
  * other role on that comment, and every role on an MR for the MR's life.
  */
-export function markerUsername(role: string): string {
-  return agentUsernameForRole(role);
-}
-
 /** Why a plan casts nothing. A closed set, so the log line stays readable. */
 export type MarkerSkipReason =
   | "wake-expects-no-reply"
@@ -339,7 +335,7 @@ export async function castWakeMarker(
   const target: MarkerTarget = plan.target;
   const noteId = target.kind === "comment" ? target.noteId : undefined;
   const timeoutMs = opts.timeoutMs ?? WAKE_MARKER_TIMEOUT_MS;
-  const identity = markerUsername(plan.role).toLowerCase();
+  const identity = agentUsernameForRole(plan.role).toLowerCase();
   const client: WakeMarkerClient = opts.client ?? (
     forgeKindFromEnv() === "github"
       ? forgeFromEnv(plan.projectId, { ...process.env, GITHUB_TOKEN: plan.token })

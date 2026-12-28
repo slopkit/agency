@@ -2,13 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { agentUsernameForRole } from "../agents/role-username.ts";
 type GitLabAward = { name: string; user?: { username?: string } };
 import type { AgentWork } from "./types.ts";
 import {
   castWakeMarker,
   failureMarkerPlan,
   markerTargetLabel,
-  markerUsername,
   readSessionContext,
   redactToken,
   relayRoleToken,
@@ -366,7 +366,7 @@ describe("castWakeMarker", () => {
     // collect 👀 then ✅, and a repeat of either role's wake adds nothing.
     const awards: GitLabAward[] = [];
     const clientAs = (role: string): WakeMarkerClient => {
-      const username = markerUsername(role);
+      const username = agentUsernameForRole(role);
       return {
         listReactions: async () => [...awards],
         addReaction: async ({ name }) => {
