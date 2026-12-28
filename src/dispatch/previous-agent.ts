@@ -1,4 +1,4 @@
-import { identityForRole } from "../agents/identities.ts";
+import { AGENT_IDENTITIES } from "../agents/identities.ts";
 import type { KitRole } from "../roles.ts";
 import { isKitRole } from "../roles.ts";
 
@@ -9,8 +9,7 @@ import { isKitRole } from "../roles.ts";
 export function roleFromAgentUsername(username: string | undefined): KitRole | null {
   if (!username) return null;
   const normalized = username.trim().toLowerCase();
-  if (!normalized.startsWith("bot-")) return null;
-  const identity = identityForRole(normalized.replace(/^bot-/, ""));
-  if (!identity) return null;
-  return isKitRole(identity.role) ? identity.role : null;
+  const identity = AGENT_IDENTITIES.find((i) => i.username === normalized);
+  if (!identity || !isKitRole(identity.role)) return null;
+  return identity.role;
 }

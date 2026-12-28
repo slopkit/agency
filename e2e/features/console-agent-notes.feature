@@ -12,3 +12,14 @@ Feature: Console conversation
     And the console marks the note by "bot-developer" as an agent's
     And the console leaves the note by "wsosnowski" as a person's
     And the console's task answer is recorded
+
+  Scenario: A bot username outside the identity catalogue shows no role in the console
+    Given a console task on a GitLab project
+    And a note on the task by "bot-unknown"
+    And a note on the task by "bot-debugger"
+    And a note on the task by "bot-operator"
+    When the owner opens the task in the console
+    Then the console shows no role for the note by "bot-unknown"
+    And the console shows the role "debugger" for the note by "bot-debugger"
+    And the console shows the role "operator" for the note by "bot-operator"
+    And the console's task answer is recorded

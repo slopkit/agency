@@ -149,7 +149,7 @@ When("the owner opens the task in the console", async (ctx: Context) => {
 });
 
 type TaskViewShape = {
-  conversation?: Array<{ username?: string; agent?: boolean }>;
+  conversation?: Array<{ username?: string; role?: string; agent?: boolean }>;
 };
 
 function noteBy(s: ConsoleState, username: string) {
@@ -184,6 +184,34 @@ Then(
       entry.agent,
       false,
       `expected the console to leave ${username}'s note as a person's`,
+    );
+  },
+);
+
+Then(
+  "the console shows no role for the note by {string}",
+  (ctx: Context, username: string) => {
+    const entry = noteBy(state(ctx), username);
+    assert.equal(
+      entry.role,
+      "",
+      `expected the console to show no role for ${username}, got ${
+        JSON.stringify(entry.role)
+      }`,
+    );
+  },
+);
+
+Then(
+  "the console shows the role {string} for the note by {string}",
+  (ctx: Context, role: string, username: string) => {
+    const entry = noteBy(state(ctx), username);
+    assert.equal(
+      entry.role,
+      role,
+      `expected the console to show role ${role} for ${username}, got ${
+        JSON.stringify(entry.role)
+      }`,
     );
   },
 );
