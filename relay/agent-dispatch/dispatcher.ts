@@ -6,6 +6,7 @@
 import type { ForgeEvent } from "../../src/forge/events.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { handleCiEvent } from "./ci.ts";
+import { handleNoteEvent } from "./note.ts";
 import { createDispatchClosure } from "./shared.ts";
 import type { AgentDispatchInput } from "./types.ts";
 
@@ -14,6 +15,23 @@ export async function dispatchAgentEvent(
   input: AgentDispatchInput,
 ): Promise<AgentHandleResult> {
   const run = createDispatchClosure(input);
+  if (event.kind === "note") {
+    return await handleNoteEvent(event, {
+      connection: input.connection,
+      projectId: input.projectId,
+      gitlabUrl: input.gitlabUrl,
+      apiToken: input.apiToken,
+      dispatchDeps: input.dispatchDeps,
+      fetchPrevNote: input.fetchPrevNote,
+      isOperatorActor: input.isOperatorActor,
+      readMr: input.readMr,
+      writeMrLabels: input.writeMrLabels,
+      defaultBranch: input.defaultBranch,
+      labelWakes: input.labelWakes,
+      openIssueLane: input.openIssueLane,
+      run,
+    });
+  }
   if (event.kind === "ci") {
     return await handleCiEvent(event, {
       projectId: input.projectId,

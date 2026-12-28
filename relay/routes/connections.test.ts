@@ -255,6 +255,7 @@ describe("createConnectionsHandler", () => {
         "../connection-handlers.ts",
         "../agent-dispatch/dispatcher.ts",
         "../agent-dispatch/ci.ts",
+        "../agent-dispatch/note.ts",
         "../agent-dispatch/shared.ts",
         "../agent-dispatch/types.ts",
       ]

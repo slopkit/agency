@@ -90,6 +90,7 @@ describe("relay/Dockerfile copies what the server imports", () => {
       const path of [
         "agent-dispatch/dispatcher.ts",
         "agent-dispatch/ci.ts",
+        "agent-dispatch/note.ts",
         "agent-dispatch/shared.ts",
         "agent-dispatch/types.ts",
       ]
