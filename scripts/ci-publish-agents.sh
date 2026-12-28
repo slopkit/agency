@@ -10,6 +10,7 @@
 set -euo pipefail
 
 HOST="${RIG_IMAGE_HOST:-repo.slopkit.dev}"
+REGISTRY_URL="${RIG_IMAGE_URL:-https://$HOST}"
 TAG="${RIG_TAG:-${CI_COMMIT_SHORT_SHA:-dev}}"
 SYSTEM="${RIG_SYSTEM:-x86_64-linux}"
 DRY="${RIG_PUBLISH_DRY_RUN:-}"
@@ -361,10 +362,55 @@ IMAGES=()
 for target in "${TARGETS[@]}"; do
   IMAGES+=("$(target_image "$target")")
 done
+
+# Overlapping `main` pipelines all publish, and the lock they share does not
+# order them: an older one can get it last. `latest` then belongs to the newer
+# commit, so the older run writes its commit tag only. A commit has published
+# when its tag is among the versions on an image's card.
+#
+# Prints that newer commit, or nothing. A failed fetch or an unreadable card
+# also prints nothing on stdout: the run then writes both tags, because an image
+# that stays unpublished is the worse of the two faults.
+newer_published() {
+  [[ -n "${CI_DEFAULT_BRANCH:-}" && "${CI_COMMIT_REF_NAME:-}" == "$CI_DEFAULT_BRANCH" ]] || return 0
+  local newer image card commit
+  if ! timeout --kill-after=5 60 git fetch --quiet origin "$CI_DEFAULT_BRANCH" ||
+    ! newer="$(git rev-list HEAD..FETCH_HEAD)"; then
+    echo "WARNING: cannot tell whether a newer commit has published; writing latest" >&2
+    return 0
+  fi
+  [[ -n "$newer" ]] || return 0
+  for image in "${IMAGES[@]}"; do
+    if ! card="$(curl -fsSL --max-time 15 "${REGISTRY_URL}/${image#"$HOST"/}/tags/latest/card.json")"; then
+      echo "WARNING: cannot read the latest card of ${image}" >&2
+      continue
+    fi
+    for commit in $newer; do
+      commit="${commit:0:8}" # CI_COMMIT_SHORT_SHA, the tag a commit publishes
+      if grep -qE "\"tag\": *\"${commit}\"" <<<"$card"; then
+        echo "$commit"
+        return 0
+      fi
+    done
+  done
+}
+
+TAGS=(latest "$TAG")
+TAGS_LABEL="latest and ${TAG}"
+NEWER="$(newer_published)"
+if [[ -n "$NEWER" ]]; then
+  echo "${NEWER} is newer than this commit and has published: leaving latest alone, writing ${TAG} only"
+  TAGS=("$TAG")
+  TAGS_LABEL="$TAG"
+fi
+TAG_ARGS=()
+for tag in "${TAGS[@]}"; do
+  TAG_ARGS+=(--tag "$tag")
+done
 PUBLISH_OUT="$CALL_OUTPUT/publish.log"
 publish_status=0
-publish_images "publish ${#TARGETS[@]} ${KIND}(s) as latest and ${TAG}" "$PUBLISH_OUT" \
-  "${IMAGES[@]}" --tag latest --tag "$TAG" || publish_status=$?
+publish_images "publish ${#TARGETS[@]} ${KIND}(s) as ${TAGS_LABEL}" "$PUBLISH_OUT" \
+  "${IMAGES[@]}" "${TAG_ARGS[@]}" || publish_status=$?
 
 # The CLI prints one `published <page of the image> …` line per image that has
 # every tag, and goes on past an image that failed. A target without that line
@@ -424,7 +470,6 @@ done
 # the artifact the first attempt wrote, and its older timestamp is the same
 # image, not a stale one. Only a genuine commit tag gets that reading — a
 # RIG_TAG override is a moving tag like `latest`.
-TAG_ARGS=(--tag latest --tag "$TAG")
 if [[ -n "${CI_COMMIT_SHORT_SHA:-}" && "$TAG" == "$CI_COMMIT_SHORT_SHA" ]]; then
   TAG_ARGS+=(--immutable-tag "$TAG")
 fi

@@ -37,8 +37,8 @@ workflow:
     # A push never cancels the `main` pipeline before it. The publish jobs run
     # for what their own push changed, so a docs merge that cancels an image
     # merge's pipeline does not publish in its place, and those images stay
-    # unpublished. `kit-publish` hands its lock out oldest first (a setting of
-    # the resource group, not of this file), so `latest` ends at the newest push.
+    # unpublished. The publish script keeps an older pipeline that publishes last
+    # from moving `latest` back.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       auto_cancel:
         on_new_commit: none

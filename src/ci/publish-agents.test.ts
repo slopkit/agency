@@ -67,7 +67,8 @@ describe("publish-agents layout", () => {
     // The CLI evaluates the workspace once per call, so a loop of calls is what
     // made this job take half an hour.
     expect(sh.match(/\.\/rig publish/g)).toHaveLength(1);
-    expect(sh).toContain('"${IMAGES[@]}" --tag latest --tag "$TAG"');
+    expect(sh).toContain('"${IMAGES[@]}" "${TAG_ARGS[@]}"');
+    expect(sh).toContain('TAGS=(latest "$TAG")');
     // The tag follows `:`: the CLI reserved `@` for a runner in 0.5.1 and
     // refused every ref this script built for three days.
     expect(sh).toContain('echo "$HOST/agents/agency-$1"');
@@ -470,6 +471,8 @@ function runPublishScript(
     node?: boolean;
     omitAgents?: string[];
     nodeUnavailable?: boolean;
+    /** Tags on the `latest` card of an image, by its path in the registry. */
+    cards?: Record<string, string[]>;
   } = {},
 ): ScriptRun {
   const dir = mkdtempSync(join(tmpdir(), "publish-agents-"));
@@ -611,6 +614,20 @@ fi
 echo '${dir}'`,
       );
     }
+    // `git rev-list` answers with the commits `main` has gained since this run's.
+    stub(
+      "git",
+      `if [[ -n "\${GIT_FAIL:-}" ]]; then exit 128; fi
+if [[ "$1" == "rev-list" ]]; then printf '%s\\n' \${NEWER_COMMITS:-}; fi`,
+    );
+    for (const [image, tags] of Object.entries(options.cards ?? {})) {
+      const card = join(dir, "registry", image, "tags", "latest");
+      mkdirSync(card, { recursive: true });
+      writeFileSync(
+        join(card, "card.json"),
+        JSON.stringify({ versions: tags.map((tag) => ({ tag })) }, null, 2),
+      );
+    }
     // Not named `rig`: the script downloads it to ./rig in this same directory,
     // and curl truncating its own source is a race.
     writeFileSync(join(dir, "fake-rig"), STUB_RIG);
@@ -702,7 +719,9 @@ echo '${dir}'`,
         RIG_CLI_URL: `file://${join(dir, "fake-rig")}`,
         RIG_IMAGE_HOST: "repo.test",
         RIG_TAG: "1a2b3c4",
+        RIG_IMAGE_URL: `file://${join(dir, "registry")}`,
         CI_COMMIT_REF_NAME: "main",
+        CI_DEFAULT_BRANCH: "main",
         CI_COMMIT_SHA: "1a2b3c4",
         CI_PIPELINE_CREATED_AT: "2026-11-11T16:00:00Z",
         AWS_ACCESS_KEY_ID: "test",
@@ -857,6 +876,46 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(inventory).toHaveLength(1);
     expect(inventory[0]).toContain("--host repo.test");
     expect(stdout).not.toContain("fleet repair");
+  });
+
+  it("leaves `latest` to a newer commit that has published", () => {
+    const { calls, stdout, status } = runPublishScript(
+      { NEWER_COMMITS: "ffff00025678 ffff00015678" },
+      [],
+      { cards: { "agents/agency-developer": ["latest", "ffff0001"] } },
+    );
+    expect(publishCalls(calls)).toEqual([publishCall(ROLE_IMAGES, ["1a2b3c4"])]);
+    const readBack = calls.find((c) => c.includes("assert-publish-freshness.ts"));
+    expect(readBack).toContain("--tag 1a2b3c4");
+    expect(readBack).not.toContain("--tag latest");
+    expect(stdout).toContain(
+      "ffff0001 is newer than this commit and has published: leaving latest alone, writing 1a2b3c4 only",
+    );
+    expect(status).toBe(0);
+  });
+
+  it("does the same for a layer published by name", () => {
+    const { calls } = runPublishScript(
+      { NEWER_COMMITS: "ffff00015678" },
+      ["--layer", "chromium"],
+      { cards: { "layers/chromium": ["latest", "ffff0001"] } },
+    );
+    expect(publishCalls(calls)).toEqual([
+      publishCall(["layers/chromium"], ["1a2b3c4"]),
+    ]);
+  });
+
+  it("writes both tags when the newer commit has not published, or nobody can tell", () => {
+    const published = (env: Record<string, string>, tags: string[]) =>
+      publishCalls(
+        runPublishScript(env, [], {
+          cards: { "agents/agency-developer": tags },
+        }).calls,
+      );
+    const both = [publishCall(ROLE_IMAGES)];
+    expect(published({ NEWER_COMMITS: "ffff00015678" }, ["latest", "0000aaaa"])).toEqual(both);
+    expect(published({ GIT_FAIL: "1", NEWER_COMMITS: "ffff00015678" }, ["ffff0001"])).toEqual(both);
+    expect(publishCalls(runPublishScript({ NEWER_COMMITS: "ffff00015678" }).calls)).toEqual(both);
   });
 
   it("opens the trace with the CLI version and the ref shape it will write", () => {
