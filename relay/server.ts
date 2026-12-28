@@ -736,6 +736,10 @@ export function createRelayHandler(
       ((work) => defaultPreflight(work, env, connection)),
     resolveClone: deps.resolveClone ??
       ((work) => resolveCloneFromEnv(work, env)),
+    readMr: ({ projectId, mrIid }) => {
+      const args = { projectId, mrIid, token: gitlabToken(env) };
+      return deps.readMr ? deps.readMr(args) : defaultReadMr({ ...args, env });
+    },
     consumeColdStart: deps.consumeColdStart,
     ...(transcripts ? { transcripts } : {}),
     ...(deps.silentWakeWindowMs !== undefined

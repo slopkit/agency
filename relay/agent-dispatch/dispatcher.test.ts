@@ -1855,6 +1855,7 @@ describe("agent webhook dispatcher — close handler", () => {
         mode: "wipe",
         message: "",
         reason: "mr_closed",
+        mrNotOpenAtWake: true,
       }, expect.anything());
       const entry =
         "log:relay: mr project=42 mr=!12 action=close labels=kit::task,status::ready";
@@ -2156,6 +2157,7 @@ describe("agent webhook dispatcher — merge handler", () => {
         defaultBranch: "release",
       }),
       reason: "mr_merged_spec",
+      mrNotOpenAtWake: true,
     }]);
   });
 
@@ -2228,6 +2230,7 @@ describe("agent webhook dispatcher — merge handler", () => {
         mode: "wipe",
         message: "",
         reason: "mr_merged",
+        mrNotOpenAtWake: true,
       }]);
       expect(logs.lines()).toContain(
         "relay: mr merge wipe-only kit::docs project=42 mr=!12",
@@ -2258,6 +2261,7 @@ describe("agent webhook dispatcher — merge handler", () => {
       mode: "wipe",
       message: "",
       reason: "mr_merged",
+      mrNotOpenAtWake: true,
     }]);
   });
 

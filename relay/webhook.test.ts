@@ -1243,6 +1243,62 @@ describe("createRelayHandler — Rig dispatch", () => {
     });
   });
 
+  describe("a silent wake after the merge wiped the session", () => {
+    /** The merge happened after `event`; its wipe left no session behind. */
+    async function silentHook(event: unknown) {
+      const postMrNote = vi.fn(async () => undefined);
+      const readMr = vi.fn(async () => ({ id: 2014, labels: [], state: "merged" }));
+      const { triggered } = await postHook(event, {
+        transcripts: { streamEntriesSince: async () => 0 },
+        silentWakeWindowMs: 0,
+        sleep: async () => {},
+        postMrNote,
+        readMr,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      return { triggers: triggered.length, postMrNote, readMr };
+    }
+
+    it("starts nothing and posts nothing when the MR was open at the wake", async () => {
+      const { triggers, postMrNote, readMr } = await silentHook({
+        object_kind: "merge_request",
+        project,
+        object_attributes: {
+          action: "update",
+          state: "opened",
+          id: 2014,
+          iid: 24,
+          labels: [{ title: "kit::task" }, { title: "status::ready" }],
+        },
+        changes: {
+          labels: {
+            previous: [{ title: "kit::task" }],
+            current: [{ title: "kit::task" }, { title: "status::ready" }],
+          },
+        },
+      });
+      expect(readMr).toHaveBeenCalledWith({
+        projectId: "42",
+        mrIid: 24,
+        token: "test-token",
+      });
+      expect(triggers).toBe(1);
+      expect(postMrNote).not.toHaveBeenCalled();
+    });
+
+    it("sends a mention on an already merged MR again", async () => {
+      const { triggers, postMrNote } = await silentHook({
+        object_kind: "note",
+        user: { username: "alice" },
+        project,
+        object_attributes: { id: 89, note: "@bot-documenter revert" },
+        merge_request: { id: 2014, iid: 24, state: "merged", labels: [] },
+      });
+      expect(triggers).toBe(2);
+      expect(postMrNote).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("on merged MR notes ignores leftover kit/status and wakes mentions", async () => {
     const { triggered } = await postHook({
       object_kind: "note",

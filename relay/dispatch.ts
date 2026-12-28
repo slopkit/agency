@@ -205,6 +205,11 @@ export type DispatchDeps = {
   env?: NodeJS.ProcessEnv;
   preflight?: (work: AgentWork) => Promise<PreflightDecision>;
   resolveClone?: (work: AgentWork) => Promise<{ cloneUrl: string; branch: string }>;
+  /**
+   * The wake's MR as it is now, read once before a silent wake whose session is
+   * gone is sent again. Absent, `null` or a throw means unknown: it is sent.
+   */
+  readMr?: (work: AgentWork) => Promise<{ state: string } | null>;
   consumeColdStart?: (projectId: string, mrIid: number) => boolean;
   imageHost?: string;
   /**
@@ -342,7 +347,9 @@ function wakeSilence(
  * resumed when parked, prompted when it is idle — because `triggerWork` answers
  * a duplicate session name with a 409 and its fallback deletes then recreates,
  * which would throw away the transcript of the very session the deadline just
- * found. An absent (or unrecoverable) session is triggered again. A prompt
+ * found. An absent (or unrecoverable) session is triggered again, unless the MR
+ * merged or closed after the wake: its wipe is what removed the session, and a
+ * new one would only read everything to report that. A prompt
  * refused with a replaceable provider or session fault deletes the named
  * session and triggers a fresh one with the same wake; a billing refusal makes
  * no session call and returns the provider's answer for the note.
@@ -389,8 +396,33 @@ async function retryTriggeredWake(
       return await retryAfterPromptRefused(work, prompt, deps, resumed, error);
     }
   }
+  const finished = await finishedSinceWake(work, deps);
+  if (finished) {
+    return { outcome: `not sent again: the MR is ${finished}`, stopped: true };
+  }
   await triggerWork(work, prompt, deps);
   return { outcome: "triggered the session again" };
+}
+
+/**
+ * `merged` or `closed` when the MR reached that state after the wake was sent,
+ * else null. An unreadable MR is null too, so a GitLab outage cannot lose a wake.
+ */
+async function finishedSinceWake(
+  work: AgentWork,
+  deps: DispatchDeps,
+): Promise<string | null> {
+  if (work.mrNotOpenAtWake || !deps.readMr) return null;
+  try {
+    const state = (await deps.readMr(work))?.state;
+    return state === "merged" || state === "closed" ? state : null;
+  } catch (error) {
+    relayLog(
+      `wake retry could not read the MR project=${work.projectId} ` +
+        `mr=!${work.mrIid}: ${errorMessage(error)}`,
+    );
+    return null;
+  }
 }
 
 /**

@@ -627,6 +627,26 @@ describe("the silent-wake check", () => {
     );
   });
 
+  it("opens no second window and posts no note when the re-send stopped", async () => {
+    const notifyFailure = vi.fn(async () => undefined);
+    const streamEntriesSince = vi.fn(async () => 0);
+    const { tasks, schedule } = collected();
+    scheduleSilenceCheck(
+      silenceOptions({
+        notifyFailure,
+        transcripts: { streamEntriesSince },
+        windowMs: 0,
+        sleep: async () => {},
+        schedule,
+      }),
+      "1970-01-01T00:16:40.000Z",
+      async () => ({ outcome: "not sent again: the MR is merged", stopped: true }),
+    );
+    await Promise.all(tasks);
+    expect(streamEntriesSince).toHaveBeenCalledTimes(1);
+    expect(notifyFailure).not.toHaveBeenCalled();
+  });
+
   it("waits out the window before calling a wake silent", async () => {
     const notifyFailure = vi.fn(async () => undefined);
     let clock = 1_000_000;
