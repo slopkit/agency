@@ -13,17 +13,13 @@
  * through what the caller hands it.
  */
 
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl } from "../src/gitlab/env.ts";
 import { gitlabFetch, gitlabPages } from "../src/gitlab/http.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 import { readAccessLevel, shortfallLine } from "./cleanup-access.ts";
 import type { AccessRule, ProbeBody } from "./cleanup-access.ts";
-
-export type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 export type Log = (...args: unknown[]) => void;
 

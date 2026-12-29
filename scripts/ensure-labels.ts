@@ -11,15 +11,11 @@
  * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
  * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitLabForge } from "../src/forge/gitlab.ts";
 import { LABEL_CATALOG, type LabelDefinition } from "../src/gitlab/labels.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 const dryRun = process.argv.includes("--dry-run");
 

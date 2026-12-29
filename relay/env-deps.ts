@@ -61,6 +61,7 @@ import { preflightIdentities } from "../src/tenants/identities.ts";
 import { withRoleMarker } from "../src/forge/note-role.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { KIT } from "../src/gitlab/labels.ts";
+import { toJanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type {
   AgentWork,
@@ -588,12 +589,7 @@ export async function defaultReadOpenJanitorMrs(
 ): ReturnType<ReadOpenJanitorMrsFn> {
   const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
     .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
-  return changes.map((c) => ({
-    iid: c.number,
-    labels: c.labels,
-    ...(c.author ? { author: c.author } : {}),
-    source_branch: c.sourceBranch,
-  }));
+  return changes.map(toJanitorLaneMr);
 }
 
 export async function defaultPreflight(

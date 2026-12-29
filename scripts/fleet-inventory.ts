@@ -25,14 +25,10 @@
  * and a diagnostic line on stderr for every role that is not present. The exit
  * status is 0 whenever the inventory ran; the caller decides from the result.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { cliFlags } from "../src/util/cli-args.ts";
 import { imageUrl, workspaceRoles } from "./assert-publish-freshness.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 /** The host the publish jobs write, and the default this reads. */
 export const DEFAULT_HOST = "repo.slopkit.dev";

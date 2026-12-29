@@ -38,14 +38,10 @@
  * Exit codes: 0 every tag moved, 1 any tag not moved, 2 this check was
  * misconfigured.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { cliFlags } from "../src/util/cli-args.ts";
 import { readdirSync } from "node:fs";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 /** The tolerance between this run's start and a fresh tag's timestamp. */
 const DEFAULT_SKEW_S = 300;

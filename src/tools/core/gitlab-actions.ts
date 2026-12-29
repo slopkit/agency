@@ -17,6 +17,7 @@ import { undraftTitle } from "../../gitlab/client.ts";
 import { guardianLaneHolder } from "../../gitlab/guardian-lane.ts";
 import {
   openJanitorLaneMr,
+  toJanitorLaneMr,
   type JanitorLane,
 } from "../../gitlab/janitor-lane.ts";
 import {
@@ -406,12 +407,8 @@ async function assertJanitorLaneFree(
     : null;
   if (!lane) return;
   const label = lane === "refactor" ? KIT.refactor : KIT.spec;
-  const mrs = (await ctx.forge.listOpenChangesByLabels([label])).map((c) => ({
-    iid: c.number,
-    labels: c.labels,
-    ...(c.author ? { author: c.author } : {}),
-    source_branch: c.sourceBranch,
-  }));
+  const mrs = (await ctx.forge.listOpenChangesByLabels([label]))
+    .map(toJanitorLaneMr);
   const holder = openJanitorLaneMr(lane, mrs);
   if (!holder) return;
   throw new Error(

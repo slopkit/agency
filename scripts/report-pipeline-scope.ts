@@ -26,16 +26,12 @@
  * not a second guard for it here.
  */
 
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { readFile } from "node:fs/promises";
 import { join, matchesGlob as nodeMatchesGlob } from "node:path";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { gitlabFetch } from "../src/gitlab/http.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 /** The pipeline's instance, credential and fetch, resolved once per run. */
 type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };

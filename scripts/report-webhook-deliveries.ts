@@ -29,6 +29,7 @@
  * candidate gets one `webhook-redrive:` outcome line beside the counts; the
  * counting lines, the summary and the exit code stay as they were.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { GitLabClient, type GitLabNote } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
@@ -48,11 +49,6 @@ import {
   type RefusedEntry,
 } from "../src/integration/webhook-redrive.ts";
 import { flagValue } from "../src/util/cli-args.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
 

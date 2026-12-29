@@ -17,7 +17,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
 import { GITHUB_API_URL, GitHubRequestError, githubRequest } from "../../src/github/http.ts";
-import { originAllowed } from "./app.ts";
+import { originAllowed } from "./http.ts";
 import { sendJson } from "../reply.ts";
 import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";

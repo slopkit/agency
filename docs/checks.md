@@ -82,6 +82,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
+| The shape of an injected `fetch` | `src/util/fetch.ts` — `FetchImpl` | Review |
 | A file-system error that means "the file is not there" | `src/util/fs.ts` — `isMissingFile` | Review |
 | The test for "this module is the process entrypoint" | the runtime's `import.meta.main` | Review |
 | The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
@@ -93,7 +94,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
 | The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `ReadOpenJanitorMrsFn`, `MarkColdStartHintFn` | Review |
-| Whether a write may act on the console's origin | `relay/console/app.ts` — `originAllowed` | Review |
+| Whether a write may act on the console's origin | `relay/console/http.ts` — `originAllowed` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
