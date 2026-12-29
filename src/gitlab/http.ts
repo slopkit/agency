@@ -34,6 +34,9 @@ export type GitLabCall = {
   timeoutMs?: number;
 };
 
+/** A resolved endpoint, credential and injected fetch, as a report run holds them. */
+export type GitLabApiCall = GitLabCall & { fetchFn: typeof fetch };
+
 export type GitLabFetchOptions = GitLabCall & {
   /** Path under `apiUrl`, query included. */
   path: string;

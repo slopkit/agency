@@ -19,7 +19,11 @@
  */
 
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch, gitlabRequest } from "../src/gitlab/http.ts";
+import {
+  gitlabFetch,
+  gitlabRequest,
+  type GitLabApiCall,
+} from "../src/gitlab/http.ts";
 import {
   attributeSchedules,
   DAILY_LANES,
@@ -71,13 +75,6 @@ export function scheduleApi(env: NodeJS.ProcessEnv = process.env): {
 /** Injected so a test reads the reconcile without HTTP. */
 export type ScheduleFetch = typeof fetch;
 
-/** The resolved endpoint, credential and fetch the reconcile's calls share. */
-type GitLabScheduleCall = {
-  apiUrl: string;
-  token: string;
-  fetchFn: ScheduleFetch;
-};
-
 export type EnsureScheduleOpts = {
   api: string;
   token: string;
@@ -112,7 +109,11 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
   const base = `/projects/${
     encodeURIComponent(opts.project)
   }/pipeline_schedules`;
-  const call = { apiUrl: opts.api, token: opts.token, fetchFn: doFetch };
+  const call: GitLabApiCall = {
+    apiUrl: opts.api,
+    token: opts.token,
+    fetchFn: doFetch,
+  };
 
   // A dry run still reads. Its job is to name the deletion before it happens.
   const schedules = await gitlabRequest<ScheduleRef[]>({
@@ -213,7 +214,7 @@ function unownedRows(rows: readonly ScheduleLeftover[]): string | null {
 }
 
 async function deleteSchedule(
-  call: GitLabScheduleCall,
+  call: GitLabApiCall,
   base: string,
   lane: DailyLane,
   id: number,
@@ -236,7 +237,7 @@ async function deleteSchedule(
  * never have found it.
  */
 async function leftoverGate(
-  call: GitLabScheduleCall,
+  call: GitLabApiCall,
   base: string,
   id: number,
   lane: DailyLane,

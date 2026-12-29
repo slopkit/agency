@@ -6,14 +6,10 @@
  * `identity-roster` report so both read the instance through one HTTP path and
  * one page walk rather than two copies that can drift.
  */
-import { gitlabFetch, gitlabPages } from "../gitlab/http.ts";
+import { gitlabFetch, gitlabPages, type GitLabApiCall } from "../gitlab/http.ts";
 
 /** Where to read and as whom; the caller resolves the endpoint and credential. */
-export type AccessCall = {
-  apiUrl: string;
-  token: string;
-  fetchFn: typeof fetch;
-};
+export type AccessCall = GitLabApiCall;
 
 /** One GET against the instance, with its parsed body and raw status. */
 export async function accessGet(

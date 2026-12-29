@@ -209,6 +209,38 @@ describe("the package's GitLab client imports the request shape", () => {
   });
 });
 
+/**
+ * A local `{ apiUrl, token, fetchFn }` type is the resolved call under another
+ * name: `GitLabApiCall` is the one home, and a copy drifts the moment the
+ * shape gains a field. The report copies and the schedule reconcile all passed
+ * every rule above because each imported the request functions and only the
+ * type was local.
+ */
+describe("the resolved GitLab call shape has one declaration", () => {
+  it("reads the sources, so an empty scan cannot pass", () => {
+    expect(helpers().length).toBeGreaterThan(20);
+    expect(packageCallers().length).toBeGreaterThan(5);
+    expect(relayCallers().length).toBeGreaterThan(20);
+  });
+
+  it("declares no type with just apiUrl, token and fetchFn", () => {
+    const ownShape = [...helpers(), ...packageCallers(), ...relayCallers()]
+      .flatMap(({ name, code: body }) =>
+        [...body.matchAll(/(?:type\s+\w+\s*=\s*|interface\s+\w+\s*)\{([^}]*)\}/g)]
+          .map((match) => match[1])
+          .filter((block) => {
+            const fields = new Set(
+              [...block.matchAll(/(\w+)\??\s*:/g)].map((field) => field[1]),
+            );
+            return fields.size === 3 && fields.has("apiUrl") &&
+              fields.has("token") && fields.has("fetchFn");
+          })
+          .map(() => name)
+      );
+    expect(ownShape).toEqual([]);
+  });
+});
+
 describe("the relay's GitLab callers import the request shape", () => {
   it("reads the relay sources, so an empty read cannot pass", () => {
     const names = relayCallers().map((file) => file.name);

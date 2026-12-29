@@ -23,6 +23,15 @@ import type { AccessRule, ProbeBody } from "./cleanup-access.ts";
 
 export type Log = (...args: unknown[]) => void;
 
+/** The options both cleanup sweeps' `main` takes, and their tests inject. */
+export type CleanupRunOptions = {
+  args: string[];
+  env: Record<string, string | undefined>;
+  fetchImpl: FetchImpl;
+  log?: Log;
+  logError?: Log;
+};
+
 /** The fields both sweeps read off a project; the rest of the listing is ignored. */
 export type CleanupProject = {
   id: number;
