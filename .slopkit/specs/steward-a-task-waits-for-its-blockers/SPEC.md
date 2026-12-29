@@ -92,20 +92,27 @@ with no blockers is handed off as today.
 ## Implementation Decisions
 
 - A task plan's header carries its blocking merge requests as a list of merge request numbers
-  (`blocked_by`). The list is absent or empty when nothing blocks the task. The planner writes it
-  while deepening the plan, taking the blocking task numbers from the epic plan's `Blocked by`
-  column and resolving each earlier task to its merge request in the same project. Tasks open in
-  the epic's order, so every earlier blocking task already has a merge request when a later task's
-  planner runs. When the epic has no order or an earlier task has no merge request, the list is
-  empty and the task is handed off as today.
-- The planner's handoff check runs before the existing `status::ready` move. It reads the state of
-  every merge request in the list. If any is not merged, the planner leaves the merge request at
-  `status::draft`, posts one comment naming each blocker that has not merged with its state (open,
-  closed without merging, or unreadable) and saying the task will be handed off once its blockers
-  merge, and asks no person. If every listed blocker is merged, the planner moves to `status::ready`
-  as today. An unreadable blocker counts as not merged. A blocker closed without merging keeps the
-  task at draft; because the planner is already planning the task, it re-evaluates the plan's order
-  and asks a person only if the plan cannot settle it.
+  (`blocked_by`): one flat comma-separated line such as `blocked_by: 442,443`. An absent key or an
+  empty value means no blockers. A present non-empty value that is not that list, including a YAML
+  block list, is unparseable. The planner writes the list while deepening the plan, taking the tasks
+  named in the epic plan's `Blocked by` cell for that task and resolving each to its merge request
+  in the same project. Tasks open in the epic's order, so every named blocking task already has a
+  merge request when a later task's planner runs. When the epic has no order or a named blocking
+  task has no merge request, the list is empty and the task is handed off as today.
+- The handoff check runs before every agent move on the `draft → ready` edge (planner, scaffolder
+  and janitor); a person's console approval skips it, and a merge request without a blocker list
+  moves as before. It reads the state of every merge request in the list. If any is not merged or
+  the header list is unparseable, the move is refused and the merge request stays at
+  `status::draft`: one comment names each blocker that has not merged with its state (open, closed
+  without merging, or unreadable) or reports the list as unreadable, and says the task will be
+  handed off once its blockers merge; no person is asked. An unreadable blocker counts as not
+  merged. If every listed blocker is merged, the move to `status::ready` proceeds as today. A
+  blocker closed without merging keeps the task at draft; because the planner is already planning
+  the task, it re-evaluates the plan's order and asks a person only if the plan cannot settle it.
+- One waiting comment covers a wait, not one session. When a later planner session tries the handoff
+  again (a close wake, a nightly re-drive or a human note), the check compares the newest planner
+  note on the task: when it already names the same blockers and states, no second comment is posted;
+  when a blocker state changed, one new comment names the new states.
 - On a merge request merge, the relay looks for open `status::draft` task merge requests in the same
   project whose plan header lists the merged merge request as a blocker. When a dependent task's
   every blocker is now merged, the relay wakes that task's planner with a message that names the
@@ -114,56 +121,58 @@ with no blockers is handed off as today.
   no dependent task wakes nobody. The scan is bounded to the project's open draft task merge
   requests and is best-effort: an unreadable plan or a failed read is logged and does not fail the
   merge, the same way the merge path treats its other side effects.
-- The planner handoff stays the only path to `status::ready`. The developer is never woken for a
-  task whose blockers are open; the planner wakes the developer by setting `status::ready` after the
-  blockers merge. The dependency wake records its own dispatch reason so it is distinguishable from
-  a label update and a nightly re-drive.
+- The status move stays the only handoff path: the developer is never woken for a task whose
+  blockers are open; the planner wakes the developer by setting `status::ready` after the blockers
+  merge. The dependency wake records its own dispatch reason so it is distinguishable from a label
+  update and a nightly re-drive.
 - No new status label. `status::draft` is the existing state for work not yet handed off, and
   `status::blocked` stays a person's stop that no agent sets or clears. A waiting task carries no
   `human::question`.
 - The task plan header is the one machine-readable blocker list; the prose `Dependencies` section
   stays for the human reader. The planner keeps the two in step when it deepens the plan.
 - If the planner woken by a merge finds all blockers merged, it hands off in that session. If the
-  planner woken by a closure still has an open blocker, it leaves the task at draft and adds no
-  second comment; if the closure changes what the plan should do, the planner handles that as a plan
-  change and asks a person only if the plan cannot settle it.
+  planner woken by a closure still has an open blocker, it leaves the task at draft and adds no new
+  waiting comment, through the one-comment rule above; if the closure changes what the plan should
+  do, the planner handles that as a plan change and asks a person only if the plan cannot settle it.
 - A task already at `status::ready` is not moved back to draft by this change. The check applies to
-  the next planner handoff.
+  the next agent `draft → ready` move.
 
 ## Testing Decisions
 
 - The handoff rule is a pure decision over a blocker list and the states read for those merge
-  requests. Cases cover all merged, one open, one closed, an unreadable blocker, an empty list and a
-  missing list; the waiting result names each blocker that has not merged with its state. The plan header round-trips the blocker
-  list through the existing plan frontmatter reader and writer, keeping the list as numbers and
-  leaving the other keys unchanged.
-- The planner handoff gets one case with an open blocker and one with every blocker merged, on the
-  existing planning flow with a fake merge request reader: the open case writes one comment and no
-  `status::ready` move, and the merged case moves to `status::ready` and asks no person. The
-  existing handoff and question cases stay unchanged.
+  requests. Cases cover all merged, one open, one closed, an unreadable blocker, an absent list, an
+  empty list and a present unparseable list (including a YAML block list); the waiting result names
+  each blocker that has not merged with its state and reports an unparseable list as unreadable.
+  The plan header round-trips the blocker list through the existing plan frontmatter reader and
+  writer, keeping the list as numbers and leaving the other keys unchanged.
+- The handoff gets one case with an open blocker and one with every blocker merged, on the existing
+  planning flow with a fake merge request reader: the open case writes one comment and no
+  `status::ready` move, and the merged case moves to `status::ready` and asks no person. A fresh
+  session call whose newest planner note already names the same blockers and states posts no second
+  comment, a changed blocker state posts one updated comment, each agent role on the
+  `draft → ready` edge runs the check, and a person's console approval moves an open-blocker task
+  to ready. The existing handoff and question cases stay unchanged.
 - The relay's merge and close path gets direct cases at its existing dispatch seam: a merged blocker
-  wakes the planner of a dependent draft task when it was the last blocker; a partial merge wakes
-  nobody; a task whose blocker list does not name the merged merge request is not woken; a task
-  without a blocker list is not woken; a blocker closed without merging wakes the planner; a plan
-  read that fails wakes nobody and the merge still completes; a task at `status::ready` is not
-  woken. Prior art is the relay's direct merge request dispatch cases and the janitor sweep's reader
-  for open merge requests; the new scans use the same injected list and read functions, so no test
-  needs GitLab or a network.
+  wakes the planner of a dependent draft task when it was the last blocker, and the wake describes
+  the dependent task (its title, URL and labels) with no subscription line and no not-open marker
+  from the blocker's delivery; a partial merge wakes nobody; a task whose blocker list does not name
+  the merged merge request is not woken; a task without a blocker list is not woken; a blocker
+  closed without merging wakes the planner; a plan read that fails wakes nobody and the merge still
+  completes; a task at `status::ready` is not woken. Prior art is the relay's direct merge request
+  dispatch cases and the janitor sweep's reader for open merge requests; the new scans use the same
+  injected list and read functions, so no test needs GitLab or a network.
 - The plan header fixtures follow today's real shape: the epic plan's `Blocked by` column and the
-  task plan's `Dependencies` section name the same edge. One fixture has task 4 blocked by tasks 1,
-  2 and 3 and asserts both the wait at draft and the single wake on the last merge.
+  task plan's `Dependencies` section name the same edge. One fixture follows the `!428` epic, where
+  task 4's `Blocked by` cell names task 3 alone, so its header lists task 3's merge request and
+  asserts both the wait at draft and the single wake on that merge; a two-blocker fixture proves
+  that one of two merges wakes nobody and the second wakes once.
 
 ## Out of Scope
 
-- `!445`'s open `human::question` and its `status::ready` label. A person holds that question; this
-  change governs the next handoff, not this one.
-- `!442`'s missing handoff wake. Its `status::ready` label change at 10:17:09 delivered webhook event
-  `107264` at 10:17:45, answered `204`, and left no relay dispatch event, no developer session
-  (`agents/developer/kit-mr-5225-developer` has no stream) and no note; the merge request was still
-  at `status::ready` at 11:09. Its own finding.
-- `!443` and `!444`'s developer wakes: both posted "no visible reply within 120s ... retried once
-  (replaced the session) and stayed silent" at 10:33, and both lanes wait for the 02:03 report.
-  Their own finding.
+- The four task merge requests from `!428` (`!442` to `!445`), which have since merged, and the
+  incidents recorded against them: `!445`'s `human::question`, `!442`'s missing handoff wake, and
+  `!443` and `!444`'s developer wakes. They are evidence, not live work; this change governs the
+  next handoff.
 - `!417`'s documenter wake: at 10:50:27 the dispatch failed with `trigger failed
   name=agency-102-417-documenter status=524` while the task was at `status::testing-done` and
   mergeable on green pipeline `23986`. Its own finding.
