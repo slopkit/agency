@@ -18,41 +18,10 @@
  */
 
 import { errorMessage } from "../errors.ts";
+import { mintRigToken } from "./rig-admin.ts";
 import { CONTROL_TOKEN_UPLOAD } from "./session-control.ts";
 
-/** What `POST /v1/tokens` takes (the fields the relay uses). */
-export type MintRequest = {
-  label: string;
-  scopes: string[];
-  agents?: string[];
-  /** Tenants whose sessions the token manages (administrative minter only). */
-  manages?: string[];
-  ttlMs?: number;
-  copyBag?: boolean;
-  /** A token this one replaces (administrative minter only): its sessions move over. */
-  replaces?: string;
-};
-
-export type MintedToken = { id: string; token: string };
-
-/** `POST <baseUrl>/v1/tokens` as `bearer`; throws with the runtime's answer. */
-export async function mintRigToken(
-  baseUrl: string,
-  bearer: string,
-  body: MintRequest,
-  fetchFn: typeof fetch = fetch,
-): Promise<MintedToken> {
-  const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/v1/tokens`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error(`mint ${body.label}: ${res.status} ${text.slice(0, 200)}`);
-  const minted = JSON.parse(text) as Partial<MintedToken>;
-  if (!minted.token || !minted.id) throw new Error(`mint ${body.label}: no token in the answer`);
-  return { id: minted.id, token: minted.token };
-}
+export { mintRigToken, type MintedToken, type MintRequest } from "./rig-admin.ts";
 
 /** The label Agency's root token carries (`scripts/rig-child-tokens.ts`). */
 export const AGENCY_TENANT = "label:agency";
