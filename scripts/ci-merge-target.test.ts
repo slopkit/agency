@@ -23,6 +23,8 @@ const GIT_ENV = {
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@example.invalid",
   GIT_CONFIG_NOSYSTEM: "1",
+  // A developer's own settings, such as status.branch, change what git prints.
+  GIT_CONFIG_GLOBAL: "/dev/null",
 };
 
 const created: string[] = [];
