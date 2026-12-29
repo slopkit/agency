@@ -28,13 +28,14 @@
 import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { cliFlags } from "../src/util/cli-args.ts";
-import { imageUrl, workspaceRoles } from "./assert-publish-freshness.ts";
+import {
+  DEFAULT_HOST,
+  imageUrl,
+  readRegistryTag,
+  workspaceRoles,
+} from "../src/ci/registry.ts";
 
-/** The host the publish jobs write, and the default this reads. */
-export const DEFAULT_HOST = "repo.slopkit.dev";
-
-/** One registry probe; a registry that has not answered in this long has not answered. */
-const PROBE_TIMEOUT_MS = 15_000;
+export { DEFAULT_HOST };
 
 export const USAGE = "usage: fleet-inventory.ts [--host HOST]";
 
@@ -105,16 +106,8 @@ export function classifyFleetAnswer(
  */
 export function registryRead(fetchImpl: FetchImpl = fetch): RegistryRead {
   return async (url) => {
-    try {
-      const res = await fetchImpl(url, {
-        method: "HEAD",
-        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-      });
-      await res.body?.cancel();
-      return { status: res.status };
-    } catch (error) {
-      return { error: errorMessage(error) };
-    }
+    const answer = await readRegistryTag(fetchImpl, url);
+    return "error" in answer ? answer : { status: answer.status };
   };
 }
 

@@ -94,6 +94,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
+| Registry tag-card address and bare HEAD probe | `src/ci/registry.ts` — `DEFAULT_HOST`, `cardUrl`, `imageUrl`, `layerImageUrl`, `workspaceRoles`, `readRegistryTag` | Review |
 | Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
 | The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `ReadOpenJanitorMrsFn`, `MarkColdStartHintFn` | Review |
