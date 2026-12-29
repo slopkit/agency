@@ -9,10 +9,17 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { json, listen, REPO_ROOT, runScript } from "../support.ts";
+import {
+  compareRoute,
+  jobEnv,
+  REPO_ROOT,
+  runScript,
+  startRouteServer,
+  type LocalServer,
+} from "../support.ts";
 
 type ScopeState = {
-  servers: Array<{ close: () => Promise<void> }>;
+  servers: LocalServer[];
   changedPaths: string[];
   compareRequests: string[];
   stdout?: string;
@@ -25,25 +32,6 @@ const TO_SHA = "16644a1b2c3d4e5f60718293a4b5c6d7e8f90123";
 
 function state(ctx: Context): ScopeState {
   return ctx.state as unknown as ScopeState;
-}
-
-/** GitLab's repository compare endpoint, answering the Scenario's diff. */
-async function gitlabServer(
-  s: ScopeState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (req.method === "GET" && url.pathname.endsWith("/repository/compare")) {
-      s.compareRequests.push(url.pathname + url.search);
-      return json(res, 200, {
-        diffs: s.changedPaths.map((changed) => ({
-          old_path: changed,
-          new_path: changed,
-        })),
-      });
-    }
-    json(res, 404, { message: "not found" });
-  });
 }
 
 After(async (ctx: Context) => {
@@ -60,7 +48,9 @@ Given(
       compareRequests: [],
     };
     ctx.state = s as unknown as Record<string, unknown>;
-    const gitlab = await gitlabServer(s);
+    const gitlab = await startRouteServer([
+      compareRoute(() => s.changedPaths),
+    ]);
     s.servers = [gitlab];
     ctx.state.gitlabUrl = gitlab.url;
   },
@@ -68,8 +58,7 @@ Given(
 
 When("the pipeline scope report runs", async (ctx: Context) => {
   const s = state(ctx);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  const env = jobEnv({
     CI_API_V4_URL: `${String(ctx.state.gitlabUrl)}/api/v4`,
     GITLAB_TOKEN: "gitlab-token",
     GITLAB_PROJECT_ID: "102",
@@ -78,19 +67,21 @@ When("the pipeline scope report runs", async (ctx: Context) => {
     CI_DEFAULT_BRANCH: "main",
     CI_PIPELINE_SOURCE: "push",
     CI_PROJECT_DIR: REPO_ROOT,
-  };
-  delete env.GITLAB_GROUP_ACCESS_TOKEN;
-  delete env.GITLAB_HOST;
+  });
 
   const result = await runScript({
     script: "scripts/report-pipeline-scope.ts",
     env,
+    timeoutMs: 15_000,
     label: "report-pipeline-scope",
   });
 
   s.stdout = result.stdout;
   s.stderr = result.stderr;
   s.exitCode = result.code;
+  s.compareRequests = (s.servers[0]?.requests ?? [])
+    .filter((r) => r.method === "GET" && r.path.endsWith("/repository/compare"))
+    .map((r) => r.path + r.query);
 });
 
 function scopeLine(s: ScopeState): string {

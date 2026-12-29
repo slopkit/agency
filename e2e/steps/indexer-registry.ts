@@ -11,10 +11,17 @@ import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { json, listen, runScript } from "../support.ts";
+import {
+  groupRoute,
+  jobEnv,
+  projectListingRoute,
+  runScript,
+  startRouteServer,
+  type LocalServer,
+  type Route,
+} from "../support.ts";
 
 type SeedPage = { path: string; content: string; date?: string };
 
@@ -24,11 +31,10 @@ type RegistryState = {
   admin: string;
   projectDir: string;
   scratchDir: string;
-  servers: Array<{ close: () => Promise<void> }>;
+  servers: LocalServer[];
   apiUrl: string;
   liveProjects: string[];
   listingStatus: number;
-  apiRequests: string[];
   stdout: string;
   stderr: string;
   exitCode: number | null;
@@ -43,34 +49,27 @@ function state(ctx: Context): RegistryState {
 }
 
 /** GitLab's REST contract for the wiki project and the group project listing. */
-async function gitlabServer(
-  s: RegistryState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const decoded = decodeURIComponent(url.pathname);
-    s.apiRequests.push(`${req.method} ${decoded}${url.search}`);
-
-    if (
-      req.method === "GET" &&
-      decoded === "/api/v4/projects/slopkit/kit-memory-flat-wiki"
-    ) {
-      return json(res, 200, {
-        id: 77,
-        path_with_namespace: "slopkit/kit-memory-flat-wiki",
-        http_url_to_repo: s.remote,
-        default_branch: "main",
-        web_url: "https://gitlab.example/slopkit/kit-memory-flat-wiki",
-      });
-    }
-    if (req.method === "GET" && decoded === "/api/v4/groups/slopkit") {
-      return json(res, 200, { id: 42 });
-    }
-    if (req.method === "GET" && decoded === "/api/v4/groups/42/projects") {
+function gitlabRoutes(s: RegistryState): Route[] {
+  return [
+    {
+      method: "GET",
+      path: "/api/v4/projects/slopkit/kit-memory-flat-wiki",
+      answer: () => ({
+        json: {
+          id: 77,
+          path_with_namespace: "slopkit/kit-memory-flat-wiki",
+          http_url_to_repo: s.remote,
+          default_branch: "main",
+          web_url: "https://gitlab.example/slopkit/kit-memory-flat-wiki",
+        },
+      }),
+    },
+    groupRoute("/api/v4/groups/slopkit"),
+    projectListingRoute("/api/v4/groups/42/projects", (request) => {
       if (s.listingStatus !== 200) {
-        return json(res, s.listingStatus, { message: "listing failed" });
+        return { status: s.listingStatus, json: { message: "listing failed" } };
       }
-      const page = Number(url.searchParams.get("page") ?? "1");
+      const page = Number(new URLSearchParams(request.query).get("page") ?? "1");
       const pageSize = 100;
       const start = (page - 1) * pageSize;
       const rows = s.liveProjects.slice(start, start + pageSize).map((project, i) => ({
@@ -79,13 +78,15 @@ async function gitlabServer(
         archived: false,
       }));
       const next = start + pageSize < s.liveProjects.length ? String(page + 1) : "";
-      return json(res, 200, rows, {
-        "x-next-page": next,
-        "x-per-page": String(pageSize),
-      });
-    }
-    json(res, 404, { message: `no fake GitLab route for ${req.method} ${decoded}` });
-  });
+      return {
+        json: rows,
+        headers: {
+          "x-next-page": next,
+          "x-per-page": String(pageSize),
+        },
+      };
+    }),
+  ];
 }
 
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): string {
@@ -184,7 +185,6 @@ async function newWorkspace(opts: {
     apiUrl: "",
     liveProjects: [],
     listingStatus: 200,
-    apiRequests: [],
     stdout: "",
     stderr: "",
     exitCode: null,
@@ -193,7 +193,7 @@ async function newWorkspace(opts: {
     handRow: "",
     today: new Date().toISOString().slice(0, 10),
   };
-  const server = await gitlabServer(s);
+  const server = await startRouteServer(gitlabRoutes(s));
   s.servers.push(server);
   s.apiUrl = server.url;
   return s;
@@ -288,30 +288,26 @@ function registryRows(markdown: string): Row[] {
   return rows;
 }
 
-function jobEnv(s: RegistryState, extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    CI_API_V4_URL: `${s.apiUrl}/api/v4`,
-    GITLAB_TOKEN: "test-token",
-    KIT_MEMORY_GROUP: "slopkit",
-    KIT_MEMORY_BACKEND: "layer",
-    ...extra,
-  };
-  for (const key of [
-    "GITLAB_HOST",
-    "GITLAB_GROUP_ACCESS_TOKEN",
-    "KIT_MEMORY_PROJECT",
-    "KIT_MEMORY_LAYER_GROUPS",
-    "KIT_MEMORY_TIERED_PROJECTS",
-    "CI_PROJECT_NAMESPACE",
-    "KIT_INDEXER_FORCE",
-    "KIT_INDEXER_LSP",
-    "GITHUB_TOKEN",
-    "KIT_FORGE",
-  ]) {
-    delete env[key];
-  }
-  return env;
+function registryEnv(s: RegistryState, extra: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return jobEnv(
+    {
+      CI_API_V4_URL: `${s.apiUrl}/api/v4`,
+      GITLAB_TOKEN: "test-token",
+      KIT_MEMORY_GROUP: "slopkit",
+      KIT_MEMORY_BACKEND: "layer",
+      ...extra,
+    },
+    {
+      drop: [
+        "KIT_MEMORY_PROJECT",
+        "CI_PROJECT_NAMESPACE",
+        "KIT_INDEXER_FORCE",
+        "KIT_INDEXER_LSP",
+        "GITHUB_TOKEN",
+        "KIT_FORGE",
+      ],
+    },
+  );
 }
 
 async function runEntry(
@@ -321,7 +317,13 @@ async function runEntry(
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
   s.commitsBefore = remoteCommits(s);
-  const result = await runScript({ script, args, env, timeoutMs: 25_000 });
+  const result = await runScript({
+    script,
+    args,
+    env,
+    timeoutMs: 25_000,
+    label: script,
+  });
   s.stdout = result.stdout;
   s.stderr = result.stderr;
   s.exitCode = result.code;
@@ -337,7 +339,7 @@ async function runMap(
     s,
     "src/cli/indexer-map.ts",
     [],
-    jobEnv(s, {
+    registryEnv(s, {
       CI_PROJECT_PATH: project,
       CI_PROJECT_DIR: s.projectDir,
       CI_COMMIT_SHA: commit,
@@ -351,7 +353,7 @@ async function runBackfill(s: RegistryState, args: string[]): Promise<void> {
     s,
     "scripts/backfill-project-registry.ts",
     args,
-    jobEnv(s, { CI_PROJECT_DIR: s.scratchDir }),
+    registryEnv(s, { CI_PROJECT_DIR: s.scratchDir }),
   );
 }
 

@@ -9,16 +9,21 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { json, listen, readBody, runScript } from "../support.ts";
-
-type Session = { id: string; name: string; agent: string; status: string };
+import {
+  jobEnv,
+  runScript,
+  startRigServer,
+  type LocalServer,
+  type RigSession,
+} from "../support.ts";
 
 type IndexerState = {
-  servers: Array<{ close: () => Promise<void> }>;
-  sessions: Map<string, Session>;
+  servers: LocalServer[];
+  sessions: Map<string, RigSession>;
   nextId: number;
   creates: Array<Record<string, unknown>>;
   deletes: string[];
+  prompts: string[];
   stdout?: string;
   stderr?: string;
   exitCode?: number | null;
@@ -26,55 +31,6 @@ type IndexerState = {
 
 function run(ctx: Context): IndexerState {
   return ctx.state.indexer as IndexerState;
-}
-
-/** The Rig runtime contract the job's client speaks, recording every call. */
-async function runtimeServer(
-  s: IndexerState,
-): Promise<{ url: string; close: () => Promise<void> }> {
-  return await listen(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const method = req.method ?? "GET";
-    const parts = url.pathname.split("/").filter(Boolean);
-
-    if (method === "GET" && parts.length === 4 && parts[0] === "v1" &&
-      parts[1] === "sessions" && parts[2] === "by-name") {
-      const name = decodeURIComponent(parts[3]);
-      const found = s.sessions.get(name);
-      if (!found) return json(res, 404, { error: "not found" });
-      return json(res, 200, found);
-    }
-    if (method === "GET" && parts.length === 2 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      return json(res, 200, { sessions: [...s.sessions.values()] });
-    }
-    if (method === "POST" && parts.length === 2 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      const body = await readBody(req);
-      const id = `new-${s.nextId++}`;
-      s.creates.push(body);
-      const created: Session = {
-        id,
-        name: body.name,
-        agent: body.agent,
-        status: "running",
-      };
-      s.sessions.set(body.name, created);
-      return json(res, 200, created);
-    }
-    if (method === "DELETE" && parts.length === 3 && parts[0] === "v1" &&
-      parts[1] === "sessions") {
-      const id = decodeURIComponent(parts[2]);
-      s.deletes.push(id);
-      for (const [name, session] of s.sessions) {
-        if (session.id === id) s.sessions.delete(name);
-      }
-      res.writeHead(204);
-      res.end();
-      return;
-    }
-    json(res, 404, { error: `no fake runtime route for ${method} ${url.pathname}` });
-  });
 }
 
 After(async (ctx: Context) => {
@@ -89,9 +45,10 @@ Given("the indexer's daily session does not exist yet", async (ctx: Context) => 
     nextId: 1,
     creates: [],
     deletes: [],
+    prompts: [],
   };
   ctx.state.indexer = s;
-  const runtime = await runtimeServer(s);
+  const runtime = await startRigServer(s);
   s.servers = [runtime];
   ctx.state.runtimeUrl = runtime.url;
 });
@@ -100,36 +57,35 @@ When(
   "the indexer daily job runs with the enforced projects list {string}",
   async (ctx: Context, enforcedProjects: string) => {
     const s = run(ctx);
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      RIG_RUNTIME_URL: String(ctx.state.runtimeUrl),
-      RIG_RUNTIME_TOKEN: "runtime-token",
-      KIT_TOKEN_INDEXER: "secret-indexer-pat",
-      KIT_MEMORY_GROUP: "slopkit",
-      CI_PROJECT_ID: "102",
-      CI_PROJECT_PATH: "slopkit/agency",
-      CI_PROJECT_URL: "https://gitlab.techtailors.net/slopkit/agency",
-      CI_DEFAULT_BRANCH: "main",
-    };
-    if (enforcedProjects === "none") {
-      delete env.KIT_INDEXER_ENFORCED_PROJECTS;
-    } else {
-      env.KIT_INDEXER_ENFORCED_PROJECTS = enforcedProjects;
-    }
-    // A role child token or a memory-layer setting inherited from the shell
-    // would change the client path or the create env; keep the scenario plain.
-    delete env.RIG_TOKEN_INDEXER;
-    delete env.KIT_MEMORY_BACKEND;
-    delete env.KIT_MEMORY_LAYER_GROUPS;
-    delete env.KIT_MEMORY_TIERED_PROJECTS;
-    delete env.KIT_INDEXER_ENFORCED;
-    delete env.GITLAB_GROUP_ACCESS_TOKEN;
-    delete env.CI_PIPELINE_ID;
-    delete env.CI_PIPELINE_CREATED_AT;
+    const env = jobEnv(
+      {
+        RIG_RUNTIME_URL: String(ctx.state.runtimeUrl),
+        RIG_RUNTIME_TOKEN: "runtime-token",
+        KIT_TOKEN_INDEXER: "secret-indexer-pat",
+        KIT_MEMORY_GROUP: "slopkit",
+        CI_PROJECT_ID: "102",
+        CI_PROJECT_PATH: "slopkit/agency",
+        CI_PROJECT_URL: "https://gitlab.techtailors.net/slopkit/agency",
+        CI_DEFAULT_BRANCH: "main",
+        KIT_INDEXER_ENFORCED_PROJECTS:
+          enforcedProjects === "none" ? undefined : enforcedProjects,
+      },
+      {
+        // Scenario-only drop: the shared scrub owns role tokens, memory-layer
+        // settings and pipeline variables, but not the indexer check flag.
+        drop: [
+          "KIT_INDEXER_ENFORCED",
+          ...(enforcedProjects === "none"
+            ? ["KIT_INDEXER_ENFORCED_PROJECTS"]
+            : []),
+        ],
+      },
+    );
 
     const result = await runScript({
       script: "src/cli/indexer-daily.ts",
       env,
+      timeoutMs: 15_000,
       label: "indexer-daily",
     });
 

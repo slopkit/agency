@@ -9,11 +9,8 @@
  */
 import { After, Given, Then, When, type Context } from "@slopkit/hunt";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
 import http, { type IncomingHttpHeaders } from "node:http";
-import net from "node:net";
-import path from "node:path";
-import { REPO_ROOT } from "../support.ts";
+import { freeLoopbackPort, jobEnv, startNode } from "../support.ts";
 
 const WEBHOOK_TOKEN = "hook-token";
 const RUNTIME_TOKEN = "rig-token";
@@ -25,25 +22,13 @@ type Answer = {
 };
 
 type RelayState = {
-  child?: ChildProcess;
+  stop?: () => void;
   base?: string;
   answers?: Record<string, Answer>;
 };
 
 function state(ctx: Context): RelayState {
   return ctx.state as unknown as RelayState;
-}
-
-async function freePort(): Promise<number> {
-  const server = net.createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error("could not reserve a local port for the relay");
-  }
-  const port = address.port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
 }
 
 function ask(
@@ -74,79 +59,36 @@ function ask(
   });
 }
 
-async function startRelay(env: NodeJS.ProcessEnv): Promise<{
-  child: ChildProcess;
-  base: string;
-}> {
-  const port = await freePort();
-  const child = spawn(
-    process.execPath,
-    ["--experimental-strip-types", path.join(REPO_ROOT, "relay/server.ts")],
-    {
-      cwd: REPO_ROOT,
-      env: { ...env, PORT: String(port) },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  let stdout = "";
-  let stderr = "";
-  child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(
-        new Error(`relay did not start in 30s: ${stdout}\n${stderr}`),
-      );
-    }, 30_000);
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-      if (stdout.includes("slopkit webhook relay on :")) {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-    child.on("error", (error: Error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on("close", (code: number | null) => {
-      if (!stdout.includes("slopkit webhook relay on :")) {
-        clearTimeout(timer);
-        reject(new Error(`relay exited with ${code}: ${stderr}`));
-      }
-    });
-  });
-  return { child, base: `http://127.0.0.1:${port}` };
-}
-
 After(async (ctx: Context) => {
-  const current = state(ctx);
-  if (current.child && !current.child.killed) current.child.kill("SIGKILL");
+  state(ctx).stop?.();
 });
-
-function cleanRelayEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    KIT_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
-    RIG_RUNTIME_TOKEN: RUNTIME_TOKEN,
-    RIG_RUNTIME_URL: "https://rig.example",
-  };
-  // No database and no stored connections carried in from the shell.
-  delete env.DATABASE_URL;
-  delete env.FLUE_DATABASE_URL;
-  delete env.KIT_HOSTED;
-  delete env.KIT_RELAY_SCHEDULER;
-  delete env.KIT_MEMORY_BACKEND;
-  delete env.KIT_MEMORY_LAYER_GROUPS;
-  return env;
-}
 
 Given(
   "a relay started with its webhook token and runtime token",
   async (ctx: Context) => {
-    // Keep the relay in its plain env-tenant, in-memory shape.
-    const { child, base } = await startRelay(cleanRelayEnv());
-    ctx.state = { child, base } as unknown as Record<string, unknown>;
+    // Keep the relay in its plain env-tenant, in-memory shape: no database,
+    // no hosted mode, no stored connections carried in from the shell.
+    const env = jobEnv(
+      {
+        KIT_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
+        RIG_RUNTIME_TOKEN: RUNTIME_TOKEN,
+        RIG_RUNTIME_URL: "https://rig.example",
+      },
+      {
+        drop: ["DATABASE_URL", "FLUE_DATABASE_URL", "KIT_HOSTED", "KIT_RELAY_SCHEDULER"],
+      },
+    );
+    const port = await freeLoopbackPort();
+    const { stop } = await startNode("relay/server.ts", {
+      env: { ...env, PORT: String(port) },
+      readyLine: "slopkit webhook relay on :",
+      timeoutMs: 30_000,
+      label: "relay",
+    });
+    ctx.state = {
+      stop,
+      base: `http://127.0.0.1:${port}`,
+    } as unknown as Record<string, unknown>;
   },
 );
 
@@ -155,11 +97,28 @@ Given(
   async (ctx: Context) => {
     // Hosted mode without a database or an App configured: the closed paths
     // and the App route still answer, and no account route is built.
-    const { child, base } = await startRelay({
-      ...cleanRelayEnv(),
-      KIT_HOSTED: "1",
+    const env = jobEnv(
+      {
+        KIT_WEBHOOK_TOKEN: WEBHOOK_TOKEN,
+        RIG_RUNTIME_TOKEN: RUNTIME_TOKEN,
+        RIG_RUNTIME_URL: "https://rig.example",
+        KIT_HOSTED: "1",
+      },
+      {
+        drop: ["DATABASE_URL", "FLUE_DATABASE_URL", "KIT_HOSTED", "KIT_RELAY_SCHEDULER"],
+      },
+    );
+    const port = await freeLoopbackPort();
+    const { stop } = await startNode("relay/server.ts", {
+      env: { ...env, PORT: String(port) },
+      readyLine: "slopkit webhook relay on :",
+      timeoutMs: 30_000,
+      label: "relay",
     });
-    ctx.state = { child, base } as unknown as Record<string, unknown>;
+    ctx.state = {
+      stop,
+      base: `http://127.0.0.1:${port}`,
+    } as unknown as Record<string, unknown>;
   },
 );
 
