@@ -438,7 +438,9 @@ function describeOAuthError(error: unknown, forge = "GitLab"): string {
 }
 
 async function logout(ctx: ConsoleContext): Promise<void> {
-  if (!originAllowed(ctx)) return sendJson(ctx.res, 403, { error: "bad origin" });
+  if (!originAllowed(ctx.req, ctx.deps)) {
+    return sendJson(ctx.res, 403, { error: "bad origin" });
+  }
   const raw = readCookie(ctx.req, SESSION_COOKIE);
   if (raw) await ctx.deps.store.destroy(raw);
   ctx.res.writeHead(204, {
@@ -512,22 +514,28 @@ async function withSession(
     sendJson(ctx.res, 401, { error: "sign in required" });
     return;
   }
-  if (!originAllowed(ctx)) {
+  if (!originAllowed(ctx.req, ctx.deps)) {
     sendJson(ctx.res, 403, { error: "bad origin" });
     return;
   }
   await run(session);
 }
 
-function originAllowed(ctx: ConsoleContext): boolean {
-  const method = (ctx.req.method || "GET").toUpperCase();
+/**
+ * Whether this request may act on this origin. A safe method needs no check;
+ * a write compares its Origin with the trusted origin, or, when the browser
+ * sends none, admits only a top-level same-origin navigation (`Sec-Fetch-Site`).
+ */
+export function originAllowed(
+  req: IncomingMessage,
+  deps: Pick<ConsoleDeps, "publicOrigin" | "allowedOrigins">,
+): boolean {
+  const method = (req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD") return true;
-  const origin = String(ctx.req.headers.origin || "");
-  const expected = requestOrigin(ctx.req, ctx.deps);
+  const origin = String(req.headers.origin || "");
+  const expected = requestOrigin(req, deps);
   if (origin && expected) return origin.replace(/\/$/, "") === expected;
-  // No Origin header: allow only a top-level same-origin navigation, which the
-  // Sec-Fetch-Site header reports. Everything else is refused.
-  return String(ctx.req.headers["sec-fetch-site"] || "") === "same-origin";
+  return String(req.headers["sec-fetch-site"] || "") === "same-origin";
 }
 
 /* ── api ───────────────────────────────────────────────────────────────── */

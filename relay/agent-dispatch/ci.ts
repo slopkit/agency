@@ -17,7 +17,7 @@ import {
 } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { missingRuntime, type RunWork } from "./shared.ts";
-import type { ReadMrFn, ReadMrPipelinesFn } from "./types.ts";
+import type { ReadMrFn, ReadMrPipelinesFn } from "../../src/relay/types.ts";
 
 export type CiHandlerInput = {
   projectId: string;

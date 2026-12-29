@@ -11,12 +11,17 @@ import {
   newestAddOf,
   statusClock,
   waitsOnAPerson,
-  type LaneLabelEvent,
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel, parseMrStatus } from "../src/gitlab/labels.ts";
 import { gitlabToken } from "../src/gitlab/env.ts";
 import { redriveWakeMessage } from "../src/relay/redrive-message.ts";
-import type { AgentWork } from "../src/relay/types.ts";
+import type {
+  AgentWork,
+  ReadMrFn,
+  ReadMrLabelEventsFn,
+  ReadMrPipelinesFn,
+  ReadProjectPathFn,
+} from "../src/relay/types.ts";
 import { isAgentRole } from "../src/roles.ts";
 import { agencySessionName, isWorkingStatus } from "../src/runtime/session.ts";
 import {
@@ -36,35 +41,12 @@ export type RedriveRequestDeps = {
   /** Null when the relay has no runtime: the route then answers as refused. */
   client: RuntimeApi | null;
   dispatchDeps: DispatchDeps | null;
-  readMr: (args: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<{
-    id: number;
-    labels: string[];
-    state: string;
-    title?: string;
-    webUrl?: string;
-    hasConflicts?: boolean;
-    detailedMergeStatus?: string | null;
-  } | null>;
-  readMrLabelEvents: (args: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<LaneLabelEvent[]>;
+  readMr: ReadMrFn;
+  readMrLabelEvents: ReadMrLabelEventsFn;
   /** The MR's pipelines, for the refusal a stall wake names. */
-  readMrPipelines: (args: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<Array<{ id?: number; status: string }>>;
+  readMrPipelines: ReadMrPipelinesFn;
   /** `group/project`, for the session context a label-driven wake carries. */
-  readProjectPath: (args: {
-    projectId: string;
-    token: string;
-  }) => Promise<string | null>;
+  readProjectPath: ReadProjectPathFn;
   now?: () => number;
 };
 
