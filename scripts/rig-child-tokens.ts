@@ -31,7 +31,15 @@
  * into a secret store; progress goes to stderr.
  */
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { ALL_KIT_ROLES } from "../src/roles.ts";
+import {
+  listRigTokens,
+  mintRigToken,
+  setRigTokenSecret,
+  type RigAdminCall,
+  type RigTokenView,
+} from "../src/runtime/rig-admin.ts";
 import {
   roleAgentName,
   roleBagSecretNames,
@@ -46,63 +54,11 @@ export function childLabel(role: string): string {
   return `${ROOT_LABEL}/${role}`;
 }
 
-type TokenView = {
-  id: string;
-  label: string;
-  revoked?: boolean;
-  parent?: string;
-  agents?: string[];
-  secrets?: string[];
-};
-
 export type RigTokensIo = {
-  fetch?: typeof fetch;
+  fetch?: FetchImpl;
   out?: (line: string) => void;
   err?: (line: string) => void;
 };
-
-class RigApi {
-  private readonly baseUrl: string;
-  private readonly token: string;
-  private readonly fetchFn: typeof fetch;
-
-  constructor(baseUrl: string, token: string, fetchFn: typeof fetch) {
-    this.baseUrl = baseUrl;
-    this.token = token;
-    this.fetchFn = fetchFn;
-  }
-
-  private async call(method: string, path: string, body?: unknown): Promise<unknown> {
-    const res = await this.fetchFn(`${this.baseUrl}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${this.token}`,
-        ...(body === undefined ? {} : { "content-type": "application/json" }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text}`);
-    return text ? JSON.parse(text) : null;
-  }
-
-  mint(body: Record<string, unknown>): Promise<{ id: string; token: string }> {
-    return this.call("POST", "/v1/tokens", body) as Promise<{ id: string; token: string }>;
-  }
-
-  async list(): Promise<TokenView[]> {
-    const body = (await this.call("GET", "/v1/tokens")) as { tokens?: TokenView[] };
-    return body.tokens ?? [];
-  }
-
-  async setSecret(id: string, name: string, value: string): Promise<void> {
-    await this.call(
-      "PUT",
-      `/v1/tokens/${encodeURIComponent(id)}/secrets/${encodeURIComponent(name)}`,
-      { value },
-    );
-  }
-}
 
 function need(env: NodeJS.ProcessEnv, name: string): string {
   const value = (env[name] || "").trim();
@@ -121,7 +77,7 @@ function rolesFrom(args: string[]): string[] {
 }
 
 /** The live child of the root labelled for `role`, if any. */
-function liveChild(tokens: TokenView[], role: string): TokenView | undefined {
+function liveChild(tokens: RigTokenView[], role: string): RigTokenView | undefined {
   return tokens.find((t) => t.label === childLabel(role) && !t.revoked && t.parent);
 }
 
@@ -137,26 +93,34 @@ export async function runRigTokens(
   const baseUrl = need(env, "RIG_RUNTIME_URL").replace(/\/+$/, "");
 
   if (command === "root") {
-    const admin = new RigApi(baseUrl, need(env, "RIG_RUNTIME_TOKEN"), fetchFn);
-    const minted = await admin.mint({
-      label: ROOT_LABEL,
-      scopes: [...ROOT_SCOPES],
-      agents: ALL_KIT_ROLES.map(roleAgentName),
-      copyBag: false,
-    });
+    const minted = await mintRigToken(
+      baseUrl,
+      need(env, "RIG_RUNTIME_TOKEN"),
+      {
+        label: ROOT_LABEL,
+        scopes: [...ROOT_SCOPES],
+        agents: ALL_KIT_ROLES.map(roleAgentName),
+        copyBag: false,
+      },
+      fetchFn,
+    );
     err(`minted root ${minted.id} (label ${ROOT_LABEL})`);
     out(`RIG_AGENCY_TOKEN=${minted.token}`);
     return;
   }
 
-  const root = new RigApi(baseUrl, need(env, "RIG_AGENCY_TOKEN"), fetchFn);
+  const root: RigAdminCall = {
+    baseUrl,
+    bearer: need(env, "RIG_AGENCY_TOKEN"),
+    fetchFn,
+  };
   const roles = rolesFrom(args);
   const pat = (role: string) => (env[`KIT_TOKEN_${role.toUpperCase()}`] || "").trim();
   const bagNames = roleBagSecretNames(env);
 
   if (command === "mint") {
     const again = args.includes("--again");
-    const existing = await root.list();
+    const existing = await listRigTokens(root);
     const missing = roles.filter((role) => !pat(role));
     if (missing.length > 0) {
       throw new Error(
@@ -172,13 +136,18 @@ export async function runRigTokens(
       );
     }
     for (const role of roles) {
-      const minted = await root.mint({
-        label: childLabel(role),
-        scopes: [...CHILD_SCOPES],
-        agents: [roleAgentName(role)],
-        copyBag: false,
-      });
-      for (const name of bagNames) await root.setSecret(minted.id, name, pat(role));
+      const minted = await mintRigToken(
+        root.baseUrl,
+        root.bearer,
+        {
+          label: childLabel(role),
+          scopes: [...CHILD_SCOPES],
+          agents: [roleAgentName(role)],
+          copyBag: false,
+        },
+        fetchFn,
+      );
+      for (const name of bagNames) await setRigTokenSecret(root, minted.id, name, pat(role));
       err(`minted ${childLabel(role)} ${minted.id} bag=${bagNames.join(",")}`);
       out(`${roleRigTokenVar(role)}=${minted.token}`);
     }
@@ -186,7 +155,7 @@ export async function runRigTokens(
   }
 
   if (command === "sync") {
-    const existing = await root.list();
+    const existing = await listRigTokens(root);
     let failed = 0;
     for (const role of roles) {
       const child = liveChild(existing, role);
@@ -199,7 +168,7 @@ export async function runRigTokens(
         failed++;
         continue;
       }
-      for (const name of bagNames) await root.setSecret(child.id, name, pat(role));
+      for (const name of bagNames) await setRigTokenSecret(root, child.id, name, pat(role));
       err(`synced ${childLabel(role)} ${child.id} bag=${bagNames.join(",")}`);
     }
     if (failed > 0) throw new Error(`${failed} role(s) had no PAT to sync`);
@@ -207,7 +176,7 @@ export async function runRigTokens(
   }
 
   if (command === "status") {
-    const existing = await root.list();
+    const existing = await listRigTokens(root);
     for (const role of roles) {
       const child = liveChild(existing, role);
       out(

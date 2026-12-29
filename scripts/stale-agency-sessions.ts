@@ -36,6 +36,13 @@
  * lists every session and token); the relay's RIG_TOKEN_<ROLE> values.
  */
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
+import {
+  listRigTokens,
+  rigAdminJson,
+  type RigAdminCall,
+  type RigTokenView,
+} from "../src/runtime/rig-admin.ts";
 import { roleOfSessionName, roleRigTokenVar } from "../src/runtime/rig-tokens.ts";
 
 type SessionRow = {
@@ -48,10 +55,8 @@ type SessionRow = {
   triggerKey?: string | null;
 };
 
-type TokenRow = { id: string; label: string; revoked?: boolean; parent?: string | null };
-
 export type StaleIo = {
-  fetch?: typeof fetch;
+  fetch?: FetchImpl;
   out?: (line: string) => void;
   err?: (line: string) => void;
 };
@@ -68,11 +73,11 @@ function keptRoot(label: string): boolean {
  * The label of the root each token's chain ends at, or null when a link is
  * revoked or missing (such a token's sessions are out of every role's reach).
  */
-export function rootLabels(tokens: TokenRow[]): Map<string, string | null> {
+export function rootLabels(tokens: RigTokenView[]): Map<string, string | null> {
   const byId = new Map(tokens.map((t) => [t.id, t]));
   const out = new Map<string, string | null>();
   for (const token of tokens) {
-    let at: TokenRow | undefined = token;
+    let at: RigTokenView | undefined = token;
     let label: string | null = null;
     for (let hops = 0; at && hops < 64; hops++) {
       if (at.revoked) break;
@@ -102,7 +107,7 @@ export function tenantOf(session: SessionRow, roots: Map<string, string | null>)
 const AGENCY_NAME = /^(?:[a-z0-9][a-z0-9-]*\.)?agency-/;
 
 /** Agency-named sessions no live Agency or hosted root's tokens made: the candidates. */
-export function staleSessions(sessions: SessionRow[], tokens: TokenRow[]): SessionRow[] {
+export function staleSessions(sessions: SessionRow[], tokens: RigTokenView[]): SessionRow[] {
   const roots = rootLabels(tokens);
   return sessions.filter((s) => {
     if (!AGENCY_NAME.test(s.name ?? "")) return false;
@@ -155,17 +160,12 @@ export async function runStaleSessions(
   const baseUrl = (env.RIG_RUNTIME_URL || "").trim().replace(/\/+$/, "");
   const token = (env.RIG_RUNTIME_TOKEN || "").trim();
   if (!baseUrl || !token) throw new Error("RIG_RUNTIME_URL and RIG_RUNTIME_TOKEN are required");
-  const call = async (method: string, path: string): Promise<unknown> => {
-    const res = await fetchFn(`${baseUrl}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${token}` },
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${text.slice(0, 200)}`);
-    return text ? JSON.parse(text) : null;
-  };
-  const { tokens = [] } = (await call("GET", "/v1/tokens")) as { tokens?: TokenRow[] };
-  const { sessions = [] } = (await call("GET", "/v1/sessions")) as { sessions?: SessionRow[] };
+  const admin: RigAdminCall = { baseUrl, bearer: token, fetchFn };
+  const tokens = await listRigTokens(admin);
+  const sessionsBody = await rigAdminJson(admin, "GET", "/v1/sessions") as
+    | { sessions?: SessionRow[] }
+    | null;
+  const sessions = sessionsBody?.sessions ?? [];
   const candidates = staleSessions(sessions, tokens);
   const roots = rootLabels(tokens);
   /** The status the runtime gives `roleToken` for the session's name. */
@@ -187,7 +187,7 @@ export async function runStaleSessions(
   err(`${stale.length} stuck Agency session(s) of ${sessions.length} (${candidates.length - stale.length} candidate(s) spared)`);
   if (remove) {
     for (const session of stale) {
-      await call("DELETE", `/v1/sessions/${encodeURIComponent(session.id)}`);
+      await rigAdminJson(admin, "DELETE", `/v1/sessions/${encodeURIComponent(session.id)}`);
       err(`deleted ${session.id} ${session.name}`);
     }
   }
