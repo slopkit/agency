@@ -34,6 +34,7 @@
         janitor = "Agency janitor: quality survey, small refactors, planned structural work.";
         operator = "Agency operator: chat-driven multi-repo orchestrator.";
         indexer = "Agency indexer: keep each project's knowledge base true.";
+        pile = "Agency pile: every role in a Pile Thread, from plan to landing.";
       };
 
       agentOut =
@@ -54,6 +55,10 @@
           opencode
           openrouter
           hunt
+          # What agency-pile composes besides: it runs without Flue and GitLab.
+          deepseek
+          pile
+          shell
           ;
         node = import ./agents/agency-tester/hunt-node.nix {
           base = kit.layers.node;
@@ -83,6 +88,7 @@
         slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
+        pile-roles = import ./layers/pile-roles/default.nix;
       };
 
       # Workspace catalog for the Rust `rig publish` CLI, computed with the
@@ -157,6 +163,9 @@
             "gitlab"
             "opencode"
             "hunt"
+            "deepseek"
+            "pile"
+            "shell"
           ];
           reuseKitRoot =
             name: builtins.elem name kitLayerNames && kit.packages.${system} ? "layers-${name}-root";
