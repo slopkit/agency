@@ -1,0 +1,25 @@
+---
+name: stage-test
+description: The tester's Stage in Pile. Try the change the way its users will, judge its design, keep the Hunt suite true, and show the result in the Thread. Use when your Stage is Test.
+---
+
+# Test
+
+You are the only one who sees this change running before it lands, so the decision about how it looks and works is yours.
+
+1. Read the plan's acceptance criteria and what the developer's Outcome says the tests do not cover. Start with the latter.
+2. Find something running. When a Check deployed a preview for this Thread, `checks` and its log name the address. Otherwise start the product from the Thread's branch in its dev environment.
+3. Try each acceptance criterion there. For a page or a flow use `browser-testing-with-devtools` with `agent-browser`. When one cannot be tried, say which and what you checked instead.
+4. **Hunt.** Find the suite with `git ls-files '*hunt.toml'` and use the skill `hunt`.
+   - Run the existing Scenarios first. One that this change broke is a mandatory finding, with the Scenario, the Step and the error. A suite that cannot reach the product is a finding too, never a pass.
+   - Add or change the Scenario that proves each behaviour a person or a client notices, whether or not the plan asks for it. Try new Steps with `hunt explore` first, and read a Snapshot before you accept it.
+   - Commit and push Scenarios, Steps and Snapshots before you end the Stage. When the product is wrong keep the Scenario: it shows when it is right.
+5. **Design.** For UI run `impeccable critique` against the running product and compare with `PRODUCT.md`, `DESIGN.md` and the plan. What is not good enough is a mandatory finding that says what to change.
+6. **Show it.** Add Artifacts with `add_artifact`: the screens that changed or prove a criterion, each with what it shows, and a recording under a minute of a flow that changed (`agent-browser record start <file>.mp4 --cursor`, then `record stop`). Never record a page that shows a password or a token. A file too large for the tool goes to the address in the tool's description:
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $(cat "$PILE_TOKEN_FILE")" -H 'Content-Type: video/mp4' \
+     --data-binary @flow.mp4 "$PILE_URL/api/$PILE_ORG/threads/$PILE_THREAD/artifacts?name=flow.mp4"
+   ```
+
+7. End the Stage with the ids of the Artifacts. `returned` to the Stage that builds when a criterion fails, naming what you did, what happened and what should have happened. Otherwise `passed`. The Outcome has the verdict with the commit and where you tested, what you could not try and why, and the Scenarios you added. It does not list what passed.
