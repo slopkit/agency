@@ -200,10 +200,11 @@ unless the caller names its own, and reads an already-resolved credential: `gitl
 one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`, `GITLAB_CLEANUP_TOKEN`) are resolved by
 the helper that owns them. A review should no longer accept a helper that spells `PRIVATE-TOKEN`, a
 `GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own `page=` walk reading `x-next-page`; a new
-one that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts
-only the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab
-request. `scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config
-keeps its own header.
+one that does fails `scripts/request-shape.test.ts`, which reads every helper's source. The only
+`AbortSignal.timeout` the publish helpers reach is the registry tag-card probe's 15 seconds, which
+sends no GitLab request and lives in `src/ci/registry.ts`, outside the `scripts/` scan.
+`scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config keeps its
+own header.
 
 `src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
 `CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which

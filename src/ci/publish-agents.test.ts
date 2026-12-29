@@ -324,6 +324,9 @@ describe("publish-agents CI jobs", () => {
     // `flake.nix` decides whether kit's prebuilt root is reused; a change there
     // can turn the layer back into a source build.
     expect(chromium).toContain("flake.nix");
+    // The freshness read-back builds the layer card address and probes it
+    // through the shared registry module, so a change there is a chromium input.
+    expect(chromium).toContain("src/ci/registry.ts");
   });
 });
 

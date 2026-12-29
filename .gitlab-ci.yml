@@ -329,6 +329,9 @@ publish-chromium:
         - scripts/ci-publish-agents.sh
         - scripts/assert-publish-freshness.ts
         - scripts/fleet-inventory.ts
+        # Both readers ask the registry through this module's card address and
+        # HEAD probe, so a change there moves what the job reads back.
+        - src/ci/registry.ts
 
 # Merge request: build one image, publish no tag, read nothing back. A plan-only
 # MR (`.slopkit/plans`, docs) does not build or push agent images.

@@ -23,16 +23,6 @@ import { describe, expect, it } from "vitest";
  */
 const SCRIPTS = import.meta.dirname;
 
-/**
- * The helpers that may name their own budget, and why: they probe the package
- * registry for a publish, not GitLab, and 15 seconds is that probe's answer
- * rather than the request shape's.
- */
-const OWN_TIMEOUT = new Set([
-  "assert-publish-freshness.ts",
-  "fleet-inventory.ts",
-]);
-
 /** Source with comment bodies removed, so prose cannot fail the check. */
 function code(source: string): string {
   return source
@@ -143,9 +133,9 @@ describe("a CI helper imports the GitLab request shape", () => {
   });
 
   it("declares no request timeout of its own", () => {
-    const ownTimeout = matches(/AbortSignal\.timeout\(/)
-      .filter((hit) => !OWN_TIMEOUT.has(hit.slice(0, hit.indexOf(":"))));
-    expect(ownTimeout).toEqual([]);
+    // The registry probe's 15-second budget lives in `src/ci/registry.ts`,
+    // outside this scan: no script carries a timeout of its own.
+    expect(matches(/AbortSignal\.timeout\(/)).toEqual([]);
   });
 
   it("walks no listing of its own", () => {
