@@ -3,7 +3,6 @@ import { gitLabEvent } from "../forge/gitlab-events.ts";
 import {
   hasKitOrStatusLabelChange,
   mapWebhookToTriggerVars,
-  projectFromWebhook,
   pushCheckoutSha,
   pushDeletedBranch,
   pushPreviousSha,
@@ -114,33 +113,6 @@ describe("hasKitOrStatusLabelChange", () => {
         },
       }),
     ).toBe(false);
-  });
-});
-
-describe("projectFromWebhook", () => {
-  it("reads project id and default branch", () => {
-    expect(
-      projectFromWebhook({
-        project: { id: 317, default_branch: "main" },
-      }),
-    ).toMatchObject({ id: "317", defaultBranch: "main" });
-  });
-
-  it("reads path_with_namespace and namespace for kit-memory", () => {
-    expect(
-      projectFromWebhook({
-        project: {
-          id: 391,
-          path_with_namespace: "slopkit/child-app",
-          namespace: "slopkit",
-        },
-      }),
-    ).toEqual({
-      id: "391",
-      defaultBranch: "main",
-      pathWithNamespace: "slopkit/child-app",
-      namespace: "slopkit",
-    });
   });
 });
 

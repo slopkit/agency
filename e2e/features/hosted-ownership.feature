@@ -21,6 +21,13 @@ Feature: Hosted account ownership
     Then the console answers that the service is unavailable
     And the console's answer is recorded
 
+  Scenario: A hosted account write keeps the console's origin rule and JSON reply headers
+    Given a hosted console signed in to GitHub as "bob" with id 77
+    When the owner posts a hosted account write from another origin, the trusted origin, a cross-site fetch and a same-origin fetch
+    Then the console refuses the other-origin writes as bad origin
+    And the console lets the trusted-origin and same-origin writes past the origin check
+    And each hosted account answer carries the JSON content type and no-store cache control
+
   Scenario: A membership answer that is not JSON counts as no organizations
     Given a hosted console signed in to GitHub as "bob" with id 77
     And the account "acme" with id 30 is waiting for approval

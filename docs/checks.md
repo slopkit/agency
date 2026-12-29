@@ -92,6 +92,8 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
+| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `ReadOpenJanitorMrsFn`, `MarkColdStartHintFn` | Review |
+| Whether a write may act on the console's origin | `relay/console/app.ts` — `originAllowed` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |

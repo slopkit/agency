@@ -29,6 +29,14 @@ type HostedState = {
   githubUrl?: string;
   pages: MembershipPage[];
   answer?: { status: number; body: unknown };
+  writes?: Record<string, WriteAnswer>;
+};
+
+type WriteAnswer = {
+  status: number;
+  body: unknown;
+  contentType: string | null;
+  cacheControl: string | null;
 };
 
 const OWNER = { login: "bob", id: 77 };
@@ -163,6 +171,59 @@ Then("the console lists no accounts", (ctx: Context) => {
   const body = s.answer?.body as { accounts?: unknown[] } | null;
   assert.equal(s.answer?.status, 200);
   assert.deepEqual(body?.accounts, []);
+});
+
+When(
+  "the owner posts a hosted account write from another origin, the trusted origin, a cross-site fetch and a same-origin fetch",
+  async (ctx: Context) => {
+    const s = state(ctx);
+    const write = async (headers: Record<string, string>): Promise<WriteAnswer> => {
+      const res = await fetch(`${String(s.consoleUrl)}/api/hosted/onboarding`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: "{}",
+      });
+      const body = await res.json().catch(() => null) as unknown;
+      return {
+        status: res.status,
+        body,
+        contentType: res.headers.get("content-type"),
+        cacheControl: res.headers.get("cache-control"),
+      };
+    };
+    s.writes = {
+      otherOrigin: await write({ origin: "https://evil.test" }),
+      trustedOrigin: await write({ origin: "https://relay.cloud.test" }),
+      crossSite: await write({ "sec-fetch-site": "cross-site" }),
+      sameOrigin: await write({ "sec-fetch-site": "same-origin" }),
+    };
+  },
+);
+
+Then("the console refuses the other-origin writes as bad origin", (ctx: Context) => {
+  const writes = state(ctx).writes;
+  for (const key of ["otherOrigin", "crossSite"] as const) {
+    const answer = writes?.[key];
+    assert.equal(answer?.status, 403, key);
+    assert.deepEqual(answer?.body, { error: "bad origin" }, key);
+  }
+});
+
+Then("the console lets the trusted-origin and same-origin writes past the origin check", (ctx: Context) => {
+  const writes = state(ctx).writes;
+  for (const key of ["trustedOrigin", "sameOrigin"] as const) {
+    const answer = writes?.[key];
+    assert.equal(answer?.status, 400, key);
+    assert.deepEqual(answer?.body, { error: "login is not a GitHub login" }, key);
+  }
+});
+
+Then("each hosted account answer carries the JSON content type and no-store cache control", (ctx: Context) => {
+  const writes = state(ctx).writes;
+  for (const [key, answer] of Object.entries(writes ?? {})) {
+    assert.equal(answer.contentType, "application/json", key);
+    assert.equal(answer.cacheControl, "no-store", key);
+  }
 });
 
 Then("the console's answer is recorded", async (ctx: Context) => {

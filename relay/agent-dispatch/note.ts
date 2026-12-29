@@ -29,10 +29,10 @@ import {
 import type { AgentHandleResult } from "../webhook.ts";
 import { missingRuntime, type RunWork } from "./shared.ts";
 import type {
-  NoteDispatchSlice,
   OpenIssueLaneFn,
   ReadMrFn,
-} from "./types.ts";
+} from "../../src/relay/types.ts";
+import type { NoteDispatchSlice } from "./types.ts";
 
 export type NoteHandlerInput = NoteDispatchSlice & {
   projectId: string;

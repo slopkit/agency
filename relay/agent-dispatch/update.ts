@@ -22,7 +22,8 @@ import { sleep } from "../../src/util/timeout.ts";
 import { defaultReadMr } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
-import type { ReadMrFn, UpdateDispatchSlice } from "./types.ts";
+import type { ReadMrFn } from "../../src/relay/types.ts";
+import type { UpdateDispatchSlice } from "./types.ts";
 
 export type UpdateHandlerInput = UpdateDispatchSlice & { run: RunWork };
 

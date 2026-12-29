@@ -22,11 +22,11 @@ import {
 import type { AgentHandleResult } from "../webhook.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
 import type {
-  MergeDispatchSlice,
   ReadMrFn,
   ReadOpenJanitorMrsFn,
   WriteMrLabelsFn,
-} from "./types.ts";
+} from "../../src/relay/types.ts";
+import type { MergeDispatchSlice } from "./types.ts";
 import { wipeWork } from "./wipe.ts";
 
 export type MergeHandlerInput = MergeDispatchSlice & { run: RunWork };
