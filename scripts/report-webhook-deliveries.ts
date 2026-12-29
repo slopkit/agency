@@ -50,7 +50,6 @@ import {
 } from "../src/integration/webhook-redrive.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 
-
 /** The path every enrolled project's relay hook ends in. */
 export const RELAY_HOOK_PATH = "/hooks/gitlab";
 /** GitLab answers 400 for a larger `per_page` on hook events. */

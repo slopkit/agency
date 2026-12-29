@@ -79,6 +79,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
 | Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
 | Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
+| The lane label-event shape | `src/gitlab/mr-history.ts` — `LabelEvent` | Review |
 | The shape of a query against the transcript stream | `src/tools/core/transcript-window.ts` — `QueryFn` | Review |
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |

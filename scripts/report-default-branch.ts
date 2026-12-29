@@ -53,7 +53,6 @@ import {
   summarizeFleet,
 } from "./fleet-inventory.ts";
 
-
 /**
  * How much of one job's trace this reads. Nine typecheck errors are 18 KB and a
  * full `test-node` trace is a few hundred; two mebibytes is a hundred times the
