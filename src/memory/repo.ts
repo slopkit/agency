@@ -1,8 +1,9 @@
-import { access, chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/process.ts";
 import { sleep } from "../util/timeout.ts";
+import { pathExists } from "../util/fs.ts";
 import { identityForRole } from "../agents/identities.ts";
 import type { KitRole } from "../roles.ts";
 import { memoryBackendFromEnv } from "./backend.ts";
@@ -100,15 +101,6 @@ export function defaultRunGit(
     cwd,
     envOverlay ? { env: { ...process.env, ...envOverlay } } : {},
   );
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 async function ensureStubsOnDisk(

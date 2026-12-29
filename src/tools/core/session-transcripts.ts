@@ -6,11 +6,9 @@ import { Pool } from "pg";
 
 import type { ToolContext } from "../types.ts";
 import { assertAllowed } from "./acl.ts";
+import type { QueryFn } from "./transcript-window.ts";
 
-export type QueryFn = (
-  sql: string,
-  params: unknown[],
-) => Promise<{ rows: Array<Record<string, unknown>> }>;
+export type { QueryFn };
 
 export type TranscriptOpts = {
   sinceDays: number;

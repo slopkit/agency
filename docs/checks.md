@@ -79,11 +79,12 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Reading one merge request's context (label events with their actor, snapshot, notes with diff locations, recent commits) | `src/gitlab/mr-context.ts` — `readMrContext` | Review |
 | Mapping a merge request's context rows, including the actor on a label event | `src/gitlab/mr-context-rows.ts` — `mapLabelEvents`, `mapDiscussionNotes`, `mapMrSnapshot`, `mapCommits` | Review |
 | Note and label-event time order | `src/gitlab/mr-context-rows.ts` — `byCreatedAt` | Review |
+| The shape of a query against the transcript stream | `src/tools/core/transcript-window.ts` — `QueryFn` | Review |
 | Session name derivation and shape | `src/runtime/session.ts` — `agencySessionNameFor`, `agencyStewardSessionDay`, `mentionConversationKey`, `agencySessionName`, `agencySessionPrefix`, `parseAgencySessionName` | Review |
 | A session's live, working, and resumable status | `src/runtime/session.ts` — `isLiveStatus`, `isWorkingStatus`, `isResumableStatus` | Review |
 | Running a child process | `src/util/process.ts` — `runProcess` | Review |
 | The shape of an injected `fetch` | `src/util/fetch.ts` — `FetchImpl` | Review |
-| A file-system error that means "the file is not there" | `src/util/fs.ts` — `isMissingFile` | Review |
+| A file-system answer: whether an error means "missing", whether a path is there | `src/util/fs.ts` — `isMissingFile`, `pathExists` | Review |
 | The test for "this module is the process entrypoint" | the runtime's `import.meta.main` | Review |
 | The UTC day a run belongs to | `src/util/day.ts` — `utcDay` | Review |
 | Daily role dispatch order | `src/runtime/daily-session.ts` — `dispatchDailySession` | Review |
@@ -94,7 +95,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
 | The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `ReadOpenJanitorMrsFn`, `MarkColdStartHintFn` | Review |
-| Whether a write may act on the console's origin | `relay/console/http.ts` — `originAllowed` | Review |
+| Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
 | A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |

@@ -28,7 +28,7 @@
  * write failed, 2 when the command line or memory configuration is wrong.
  */
 import type { Dirent } from "node:fs";
-import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorMessage } from "../src/errors.ts";
 import {
@@ -50,7 +50,7 @@ import {
   type RunGit,
 } from "../src/memory/repo.ts";
 import { utcDay } from "../src/util/day.ts";
-import { isMissingFile } from "../src/util/fs.ts";
+import { isMissingFile, pathExists } from "../src/util/fs.ts";
 import { listGroupProjects } from "./reconcile-project-hooks.ts";
 
 type Options = { apply: boolean };
@@ -231,12 +231,8 @@ export async function main(options: BackfillOptions = {}): Promise<number> {
     if (!entry.isDirectory()) continue;
 
     const pagePath = `shared/projects/${entry.name}/index.md`;
-    try {
-      await access(join(repo.dir, pagePath));
-    } catch {
-      // A directory without an index.md is not a project page.
-      continue;
-    }
+    // A directory without an index.md is not a project page.
+    if (!(await pathExists(join(repo.dir, pagePath)))) continue;
 
     const candidates = [...(liveBySlug.get(entry.name) ?? [])].sort();
     if (candidates.length === 0) {
