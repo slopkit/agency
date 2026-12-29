@@ -63,24 +63,25 @@ in parallel").
 
 ## Solution
 
-A task whose plan names an open blocking merge request stays at `status::draft`, with one comment
-naming the open blockers. The planner neither hands it to a developer nor asks a person. When the
-last blocker merges, the planner is woken and hands the task off. If a blocker closes without
-merging, the planner is woken to re-evaluate the order. A task with no blockers is handed off as
-today.
+A task whose plan names a blocking merge request that has not merged stays at `status::draft`,
+with one comment naming the blockers that have not merged. The planner neither hands it to a
+developer nor asks a person. When the last blocker merges, the planner is woken and hands the task
+off. If a blocker closes without merging, the planner is woken to re-evaluate the order. A task
+with no blockers is handed off as today.
 
 ## Delivery shape
 
 - Size: medium
-- Shape: single-task
-- Rationale: one blocker list in the task plan header, one check before the existing planner
-  handoff, and one wake on the blocker's merge or close. No new label, status, credential or job.
+- Shape: single-epic
+- Rationale: one behaviour across two agent surfaces — the planner's handoff check in the planning
+  flow and the relay's wake on a blocker's merge or close, joined by the task plan header's
+  blocker list. No new label, status, credential or job.
 
 ## User Stories
 
-1. As the planner of a task whose blockers are open, I want to leave the task at `status::draft` and
-   name the open blockers in one comment, so I do not hand a developer work that cannot start and do
-   not ask a person to settle an order the epic plan already settled.
+1. As the planner of a task whose blockers have not merged, I want to leave the task at
+   `status::draft` and name those blockers in one comment, so I do not hand a developer work that
+   cannot start and do not ask a person to settle an order the epic plan already settled.
 2. As a developer, I want to receive a task only after its declared blockers have merged, so I do
    not discover an open dependency after my session starts or rewrite the same code as another open
    merge request.
@@ -99,11 +100,13 @@ today.
   planner runs. When the epic has no order or an earlier task has no merge request, the list is
   empty and the task is handed off as today.
 - The planner's handoff check runs before the existing `status::ready` move. It reads the state of
-  every merge request in the list. If any is open, the planner leaves the merge request at
-  `status::draft`, posts one comment naming each open blocker and saying the task will be handed off
-  when they merge, and asks no person. If every listed blocker is merged, the planner moves to
-  `status::ready` as today. An unreadable blocker counts as open and is named as unreadable; a
-  blocker closed without merging is not merged.
+  every merge request in the list. If any is not merged, the planner leaves the merge request at
+  `status::draft`, posts one comment naming each blocker that has not merged with its state (open,
+  closed without merging, or unreadable) and saying the task will be handed off once its blockers
+  merge, and asks no person. If every listed blocker is merged, the planner moves to `status::ready`
+  as today. An unreadable blocker counts as not merged. A blocker closed without merging keeps the
+  task at draft; because the planner is already planning the task, it re-evaluates the plan's order
+  and asks a person only if the plan cannot settle it.
 - On a merge request merge, the relay looks for open `status::draft` task merge requests in the same
   project whose plan header lists the merged merge request as a blocker. When a dependent task's
   every blocker is now merged, the relay wakes that task's planner with a message that names the
@@ -132,7 +135,7 @@ today.
 
 - The handoff rule is a pure decision over a blocker list and the states read for those merge
   requests. Cases cover all merged, one open, one closed, an unreadable blocker, an empty list and a
-  missing list; the waiting result names the open blockers. The plan header round-trips the blocker
+  missing list; the waiting result names each blocker that has not merged with its state. The plan header round-trips the blocker
   list through the existing plan frontmatter reader and writer, keeping the list as numbers and
   leaving the other keys unchanged.
 - The planner handoff gets one case with an open blocker and one with every blocker merged, on the
@@ -195,6 +198,11 @@ today.
   role expected to act on a status and did not. A task at draft with an open blocker is not a
   stalled lane. Once the planner sets `status::ready` after the last merge, the existing lane checks
   apply unchanged.
+- Accepted risk: the merge-time wake is best-effort, and no nightly lane reports a `status::draft`
+  task whose blockers have all merged. If the scan misses a dependent (a failed listing, an
+  unreadable plan file), the task waits until a person or another wake names it. That is the same
+  exposure the merge path already accepts for its other side effects; a sweep for lost unblock wakes
+  is out of scope.
 - Research read on 2026-12-28: [Orchestrate teams of Claude Code
   sessions](https://code.claude.com/docs/en/agent-teams) (task dependencies, automatic unblocking,
   sequential work for same-file edits and many dependencies), [Building effective
