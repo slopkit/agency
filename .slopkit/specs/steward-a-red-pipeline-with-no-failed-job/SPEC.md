@@ -1,6 +1,7 @@
 ---
 title: A red pipeline with no failed job is not a CI failure
 kind: spec
+mr_iid: 453
 ---
 # A red pipeline with no failed job is not a CI failure
 
