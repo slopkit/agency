@@ -189,7 +189,7 @@ async function test(): Promise<void> {
   writeFileSync(join(bin, "pile"), `#!/bin/sh\nexec "${need("PILE_BIN")}" "$@"\n`);
   chmodSync(join(bin, "pile"), 0o755);
 
-  // Rig, with a token for this one image.
+  // Rig, with a token for the image of each role.
   const rigUrl = `http://127.0.0.1:${await freePort()}`;
   const rigEnv = {
     ...env,
@@ -198,11 +198,12 @@ async function test(): Promise<void> {
     RIG_RUNTIME_PORT: new URL(rigUrl).port,
     RIG_RUNTIME_PLAIN: "1",
   };
-  await run(need("RIG_BIN"), ["agent", "import", need("RIG_AGENT")], rigEnv);
+  const images = readdirSync(need("RIG_AGENTS")).map((file) => file.replace(/\.rig$/, ""));
+  for (const image of images) await run(need("RIG_BIN"), ["agent", "import", join(need("RIG_AGENTS"), `${image}.rig`)], rigEnv);
   start("rig", need("RIG_RUNTIME_BIN"), [], rigEnv);
   const up = (url: string) => async () => ((await fetch(url).catch(() => undefined)) ? true : undefined);
   await until("Rig", up(rigUrl), 60_000);
-  const mint = ["token", "mint", "--runtime", rigUrl, "--label", "pile", "--agent", "agency-pile"];
+  const mint = ["token", "mint", "--runtime", rigUrl, "--label", "pile", ...images.flatMap((image) => ["--agent", image])];
   for (const scope of ["session:create", "acp", "upload"]) mint.push("--scope", scope);
   const rigToken = /rigjwt1\.\S+/.exec(await run(need("RIG_BIN"), mint, rigEnv));
   assert.ok(rigToken, "rig token mint printed no token");
@@ -253,7 +254,7 @@ async function test(): Promise<void> {
   await git("push", "-q", "origin", "main");
 
   // Agency, as docs/pile.md says. A second time it changes nothing.
-  const install = () => run("bash", [join(import.meta.dirname, "pile-install.sh"), "--org", "acme", "--image", "agency-pile:local"], env);
+  const install = () => run("bash", [join(import.meta.dirname, "pile-install.sh"), "--org", "acme", "--tag", "local"], env);
   console.log(await install());
   const again = await install();
   assert.equal(again.match(/is there already/g)?.length, 6, again);

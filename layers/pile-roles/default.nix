@@ -1,6 +1,7 @@
 # Agency's roles in a Pile Thread. Pile dispatches, holds the state and checks
 # every right itself, so this layer carries words only: the rules all roles
-# share, one skill per Stage, and Agency's own skills without GitLab in them.
+# share, and Agency's own skills without GitLab in them. The skill of each
+# Stage is in `../pile-stages`.
 #
 # `./shared` is generated from `src/skills` by `scripts/sync-pile-skills.ts`:
 # rig publishes a layer as a self-contained flake archive, so it cannot import
@@ -25,7 +26,7 @@ in
     pkgs.jq
     pkgs.ripgrep
   ];
-  skills = under ./skills ++ under ./shared;
+  skills = under ./shared;
   files."AGENTS.md" = {
     source = ./AGENTS.md;
     mergeable = true;

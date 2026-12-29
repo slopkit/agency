@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { SHARED_DIR, sharedSkills } from "./sync-pile-skills.ts";
 
 const layer = "layers/pile-roles";
+const stagesDir = "layers/pile-stages/skills";
+const ROLES = ["planner", "developer", "reviewer", "tester", "documenter"];
 const template = readFileSync("templates/pile/workflows/agency.toml", "utf8");
 
 function filesUnder(dir: string, rel = ""): string[] {
@@ -13,7 +15,12 @@ function filesUnder(dir: string, rel = ""): string[] {
 }
 
 /** Every text a Pile session reads that Agency writes. */
-const texts = ["AGENTS.md", ...filesUnder(layer).filter((f) => f.endsWith(".md") && f !== "AGENTS.md")];
+const texts = [layer, stagesDir].flatMap((dir) =>
+  filesUnder(dir).filter((f) => f.endsWith(".md")).map((f) => join(dir, f)),
+);
+/** What an image composes itself. */
+const composed = (role: string) =>
+  [...readFileSync(`agents/agency-pile-${role}/default.nix`, "utf8").matchAll(/layers\.([a-z-]+)/g)].map(([, name]) => name!);
 
 describe("pile-roles layer", () => {
   it("has Agency's own skills as `node scripts/sync-pile-skills.ts` writes them", () => {
@@ -26,7 +33,7 @@ describe("pile-roles layer", () => {
 
   it("names nothing of GitLab's lane to an agent in Pile", () => {
     for (const file of texts) {
-      const text = readFileSync(join(layer, file), "utf8");
+      const text = readFileSync(file, "utf8");
       expect(text, file).not.toMatch(/\b(mr_[a-z]+|glab|MRs?|GitLab|status::|kit::|git_push_branch|memory_[a-z]+)\b/);
     }
   });
@@ -35,8 +42,8 @@ describe("pile-roles layer", () => {
     const nix = ["writing", "review-writing", "fetched-skills"]
       .map((name) => readFileSync(`layers/${name}/default.nix`, "utf8"))
       .join("\n");
-    const here = [...readdirSync(`${layer}/skills`), ...readdirSync(SHARED_DIR)];
-    const own = texts.filter((f) => !f.startsWith("shared/"));
+    const here = [...readdirSync(stagesDir), ...readdirSync(SHARED_DIR)];
+    const own = texts.filter((f) => !f.startsWith(SHARED_DIR));
     for (const name of [
       "write-tech-task-plan",
       "write-tech-commit-message",
@@ -47,7 +54,7 @@ describe("pile-roles layer", () => {
       expect(nix, name).toContain(`"${name}"`);
     }
     for (const file of own) {
-      const text = readFileSync(join(layer, file), "utf8");
+      const text = readFileSync(file, "utf8");
       for (const [, name] of text.matchAll(/`((?:stage|quality|code|receiving|diagnosing|domain|review|verification)-[a-z-]+)`/g)) {
         expect(here, `${file} sends to ${name}`).toContain(name);
       }
@@ -61,13 +68,49 @@ describe("pile-roles layer", () => {
     expect(stages).toHaveLength(7);
     for (const stage of stages) {
       const skill = /`(stage-[a-z]+)`/.exec(stage)![1]!;
-      expect(existsSync(`${layer}/skills/${skill}/SKILL.md`), skill).toBe(true);
+      expect(existsSync(`${stagesDir}/${skill}/SKILL.md`), skill).toBe(true);
       expect(roles).toContain(/owner = "agent:([a-z]+)"/.exec(stage)![1]);
     }
   });
 
-  it("keeps the image free of GitLab, Flue and their tokens", () => {
-    const image = readFileSync("agents/agency-pile/default.nix", "utf8");
-    expect(image).not.toMatch(/layers\.(agency|flue|gitlab|operator-kit|memory|persona-documenter)\b/);
+  it("gives each role's image the skills of the Stages it owns, and of no other", () => {
+    const wanted = new Map(ROLES.map((role) => [role, new Set<string>()]));
+    for (const stage of template.split("[[stage]]").slice(1)) {
+      const owner = /owner = "agent:([a-z]+)"/.exec(stage)![1]!;
+      wanted.get(owner)!.add(`pile-${/`(stage-[a-z]+)`/.exec(stage)![1]!}`);
+    }
+    for (const role of ROLES) {
+      expect(composed(role).filter((l) => l.startsWith("pile-stage-")).sort(), role).toEqual([...wanted.get(role)!].sort());
+    }
+  });
+
+  it("gives each role's image what its Stages' skills call for", () => {
+    const from: Record<string, readonly string[]> = {
+      "write-tech-task-plan": ["writing"],
+      "write-tech-commit-message": ["review-writing"],
+      "security-and-hardening": ["osmani-security"],
+      "impeccable": ["impeccable"],
+      "browser-testing-with-devtools": ["osmani-browser"],
+      "agent-browser": ["agent-browser", "hunt"],
+      "hunt": ["hunt"],
+    };
+    for (const role of ROLES) {
+      const layers = composed(role);
+      for (const stage of layers.filter((l) => l.startsWith("pile-stage-"))) {
+        const text = readFileSync(`${stagesDir}/${stage.replace("pile-", "")}/SKILL.md`, "utf8");
+        for (const [skill, providers] of Object.entries(from)) {
+          if (!text.includes(`\`${skill}`)) continue;
+          expect(providers.some((p) => layers.includes(p)), `${role} needs ${skill}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("keeps the images free of GitLab, Flue and their tokens", () => {
+    for (const file of ["agents/pile-role.nix", ...ROLES.map((role) => `agents/agency-pile-${role}/default.nix`)]) {
+      expect(readFileSync(file, "utf8"), file).not.toMatch(
+        /layers\.(agency|flue|gitlab|operator-kit|memory|persona-documenter)\b/,
+      );
+    }
   });
 });
