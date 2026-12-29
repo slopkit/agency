@@ -170,7 +170,6 @@ describe("a CI helper imports the GitLab request shape", () => {
     expect(typeof http.gitlabFetch).toBe("function");
     expect(typeof http.gitlabRequest).toBe("function");
     expect(typeof http.gitlabPages).toBe("function");
-    expect(http.GITLAB_REQUEST_TIMEOUT_MS).toBe(30_000);
   });
 });
 

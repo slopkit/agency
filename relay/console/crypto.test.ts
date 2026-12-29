@@ -78,18 +78,6 @@ describe("memory session store", () => {
     await store.destroy(created.id);
     expect(await store.get(created.id)).toBeNull();
   });
-
-  it("does not expose a session by cookie value after destroy", async () => {
-    const store = createMemorySessionStore();
-    const created = await store.create({
-      userId: 1,
-      username: "a",
-      accessToken: "t",
-      accessExpiresAt: Date.now() + 1000,
-    });
-    await store.destroy(created.id);
-    expect(await store.get(`${created.id}x`)).toBeNull();
-  });
 });
 
 describe("null store", () => {

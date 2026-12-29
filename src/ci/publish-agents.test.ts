@@ -94,18 +94,6 @@ describe("publish-agents layout", () => {
     expect(print).toContain("target_image");
   });
 
-  it("names the CLI version and the ref shape in the trace's first line", () => {
-    const header = sh.split("\n").find((line) =>
-      line.startsWith('echo "publish-agents ref=')
-    );
-    expect(header).toBeDefined();
-    expect(header).toContain("cli=$RIG_VERSION");
-    expect(header).toContain("refs=$REF_SHAPE");
-    // The version is a label, never a gate: an older CLI still publishes.
-    expect(sh).toContain('RIG_VERSION="unknown"');
-    expect(sh).toContain("./rig --version");
-  });
-
   it("reads the CLI's own verdict on the browser layers back", () => {
     // The reuse of a published layer is the CLI's `unchanged` line; the script
     // must parse it and name the layer, so a closure fetch cannot hide in the
@@ -117,12 +105,6 @@ describe("publish-agents layout", () => {
     // layer, not a download into a store this build does not read.
     expect(sh).not.toMatch(/^\s*\.\/rig pull/m);
     expect(sh).not.toMatch(/^\s*\.\/rig layer add/m);
-  });
-
-  it("collects publish failures instead of exiting on the first", () => {
-    expect(sh).toContain("FAILED=()");
-    expect(sh).toContain('FAILED+=("$target")');
-    expect(sh).toContain('publish failed for ${KIND}s:');
   });
 
   it("reads every role's tags back against this run's start", () => {

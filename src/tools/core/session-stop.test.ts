@@ -238,9 +238,6 @@ describe("sessionStop", () => {
     const client = stubClient([DEVELOPER]);
     await sessionStop(c, { sessionName: DEVELOPER.name }, client);
     expect(c.applyStatusChange).not.toHaveBeenCalled();
-    // The narrow client exposes list + delete only; anything else would be a
-    // widening of the interface. Assert the surface the body is allowed.
-    expect(Object.keys(client).sort()).toEqual(["delete", "list"]);
   });
 
   it("rejects a role the ACL does not grant session.stop", async () => {

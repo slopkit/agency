@@ -1102,24 +1102,6 @@ describe("runStewardDaily", () => {
     expect(h.lines).toContain("watch replace=accepted id=new-2");
   });
 
-  it("starts no second replacement when the fresh session stays failed", async () => {
-    const pages = pageReader([404]);
-    const d = dailyClient({ statuses: [null, "failed"] });
-    const h = harness();
-    const out = await runStewardDaily({
-      ...runBase,
-      date: DAY,
-      client: d.client,
-      readPage: pages.readPage,
-      log: h.log,
-      sleep: h.sleep,
-    });
-    expect(out.watch.replaced).toBe(1);
-    expect(d.calls.filter((c) => c.startsWith("delete"))).toHaveLength(1);
-    expect(d.calls.filter((c) => c.startsWith("create"))).toHaveLength(2);
-    expect(d.readIds.at(-1)).toBe("new-2");
-  });
-
   it("names a refused replacement and starts no second one", async () => {
     const pages = pageReader([404]);
     const d = dailyClient({

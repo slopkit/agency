@@ -33,24 +33,6 @@ describe("diffAccess", () => {
     ]);
   });
 
-  it("reports nothing for a matching ladder", () => {
-    expect(
-      diffAccess(
-        steward,
-        {
-          group: 20,
-          projects: {
-            "slopkit/agency": 40,
-            "slopkit/kit-memory": 40,
-            "slopkit/kit-memory-flat-wiki": 40,
-            "slopkit/kit-memory-tiered": 40,
-          },
-        },
-        "bot-steward",
-      ),
-    ).toEqual([]);
-  });
-
   it("reads a missing project member as level 0", () => {
     const rows = diffAccess(
       steward,

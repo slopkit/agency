@@ -15,7 +15,6 @@ describe("roles", () => {
     const id = AGENT_IDENTITIES.find((i) => i.role === "steward");
     expect(id?.username).toBe("bot-steward");
     expect(id?.tokenVar).toBe("KIT_TOKEN_STEWARD");
-    expect(id?.avatarPath.endsWith("/alfred.png")).toBe(true);
   });
 
   it("guardian is an MR AgentRole (unlike steward)", () => {

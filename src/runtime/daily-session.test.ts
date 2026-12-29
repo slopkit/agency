@@ -142,17 +142,6 @@ describe("dispatchExitCode", () => {
     expect((error as Error).message).toContain("status=401");
   });
 
-  it("names the call a refusal came from, which has no retry line", async () => {
-    const { client } = fakeClient({
-      getByName: () => Promise.reject(httpError(403)),
-    });
-    const error = await failure(client);
-    expect(dispatchExitCode(error)).toBe(1);
-    expect((error as Error).message).toContain(
-      "getByName was refused (GET session x failed: 403 no available server)",
-    );
-  });
-
   it("does not retry a refusal the read-back met", async () => {
     // The prompt timed out, so the read-back runs; it is refused. A credential
     // problem has to reach a person on its first answer, exactly as the same

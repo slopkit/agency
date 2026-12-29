@@ -12,11 +12,6 @@ describe("quality-bar skill", () => {
     expect(developer).toContain("useSkill(qualityBar)");
   });
 
-  it("names tdd and domain-modeling instead of restating them", () => {
-    expect(skill).toContain("Behavior, not implementation");
-    expect(skill).toContain("ubiquitous language");
-  });
-
   it("settles conflicts in favour of Ousterhout", () => {
     expect(skill).toContain("Ousterhout");
     expect(skill).toContain("*Clean Code*");

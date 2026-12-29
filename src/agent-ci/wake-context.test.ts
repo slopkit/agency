@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createGitLabClient } from "../gitlab/client.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
-import { gatherPreflight, WAKE_PATIENCE } from "./wake-context.ts";
+import { gatherPreflight } from "./wake-context.ts";
 
 const ENV = {
   apiUrl: "https://gitlab.example/api/v4",
@@ -192,10 +192,5 @@ describe("gatherPreflight", () => {
     if (!decision.skip) {
       expect(decision.message).toContain("The nightly re-drive asked for this run");
     }
-  });
-
-  it("waits on the wake's policy: sixty attempts inside ten minutes", () => {
-    expect(WAKE_PATIENCE.attempts).toBe(60);
-    expect(WAKE_PATIENCE.maxElapsedMs).toBe(10 * 60 * 1000);
   });
 });

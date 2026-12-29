@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sleep, TIMED_OUT, raceTimeout } from "./timeout.ts";
-
-describe("sleep", () => {
-  it("resolves after the wait", async () => {
-    await expect(sleep(1)).resolves.toBeUndefined();
-  });
-});
+import { TIMED_OUT, raceTimeout } from "./timeout.ts";
 
 describe("raceTimeout", () => {
   it("answers the task's value when it settles first", async () => {

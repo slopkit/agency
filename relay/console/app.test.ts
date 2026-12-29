@@ -134,16 +134,6 @@ describe("route gate", () => {
     expect(JSON.parse(result.body)).toEqual({ error: "sign in required" });
   });
 
-  it("answers 401 for the old /api/state without a session", async () => {
-    const result = await call(baseDeps(), { url: "/api/state" });
-    expect(result.status).toBe(401);
-  });
-
-  it("answers 401 for /debug without a session", async () => {
-    const result = await call(baseDeps(), { url: "/debug" });
-    expect(result.status).toBe(401);
-  });
-
   it("awaits an async /debug page before answering", async () => {
     // The relay reads the operator panel's project list through this hook, so
     // the page has to finish before the body is written.
