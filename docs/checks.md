@@ -69,7 +69,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Caught-value text | `src/errors.ts` — `errorMessage` | Review |
 | GitLab endpoint and token rules | `src/gitlab/env.ts` — `gitlabApiUrl`, `gitlabToken` | Review |
 | Which forge an environment names (`KIT_FORGE`) | `src/forge/from-env.ts` — `forgeKindFromEnv`, `forgeFromEnv`, `forgeTokenFromEnv` | Review |
-| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
+| GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRequest`, `GitLabCall`, `GitLabApiCall`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | Whether a `kit::docs` MR is in the documenter's merge window | `src/gitlab/labels.ts` — `docsMergeReady` | Review |
@@ -98,7 +98,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
-| A cleanup sweep's group walk | `scripts/cleanup-group.ts` — `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
+| A cleanup sweep's options and group walk | `scripts/cleanup-group.ts` — `CleanupRunOptions`, `readCleanupRun`, `listGroupProjects`, `probeCleanupAccess` | Review |
 | Overlay pane rules | `gitlab-overlay/overlay/app/views/kit/kit-logic.js` — `window.__kitLogic` | `src/overlay/shipped-rules.test.ts` |
 
 The merge request's context is the one read a wake makes four times, and it has three homes on

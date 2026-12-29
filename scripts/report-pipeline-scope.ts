@@ -31,10 +31,8 @@ import { errorMessage } from "../src/errors.ts";
 import { readFile } from "node:fs/promises";
 import { join, matchesGlob as nodeMatchesGlob } from "node:path";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch } from "../src/gitlab/http.ts";
+import { gitlabFetch, type GitLabApiCall } from "../src/gitlab/http.ts";
 
-/** The pipeline's instance, credential and fetch, resolved once per run. */
-type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
 // The anchor line, and the one line under it that opened its YAML sequence
 // (`changes: &code_changes` / `- src/**/*` in block style, `[` in flow style).
 const ANCHOR = /\bchanges:\s*&code_changes\b/;
@@ -156,7 +154,7 @@ type Read<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** Every path the compare names, new and old side, or why it could not. */
 async function comparedPaths(
-  api: Api,
+  api: GitLabApiCall,
   project: string,
   from: string,
   to: string,
@@ -194,7 +192,7 @@ async function failure(res: Response): Promise<string> {
  * sent none (a first push carries 40 zeroes).
  */
 async function fromSha(
-  api: Api,
+  api: GitLabApiCall,
   project: string,
   env: Record<string, string | undefined>,
 ): Promise<Read<string>> {
@@ -236,7 +234,7 @@ export async function main({
 }: RunOptions): Promise<number> {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
-  const api: Api = {
+  const api: GitLabApiCall = {
     apiUrl: gitlabApiUrl(env, "pipeline"),
     token: gitlabToken(env),
     fetchFn: fetchImpl,

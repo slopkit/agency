@@ -43,7 +43,7 @@
 import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch } from "../src/gitlab/http.ts";
+import { gitlabFetch, type GitLabApiCall } from "../src/gitlab/http.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 import {
   DEFAULT_HOST,
@@ -53,8 +53,6 @@ import {
   summarizeFleet,
 } from "./fleet-inventory.ts";
 
-/** The pipeline's instance, credential and fetch, resolved once per run. */
-type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
 
 /**
  * How much of one job's trace this reads. Nine typecheck errors are 18 KB and a
@@ -281,7 +279,7 @@ function failure(res: Response): string {
   return `${res.status} ${res.statusText}`.trim();
 }
 
-async function getJson<T>(api: Api, path: string): Promise<Read<T>> {
+async function getJson<T>(api: GitLabApiCall, path: string): Promise<Read<T>> {
   try {
     // The raw level: this report keeps its own `"<status> <statusText>"` line,
     // and its callers report a failed read rather than throwing it.
@@ -305,7 +303,7 @@ type TraceRead = { ok: true; text: string } | { ok: false; reason: string };
  * ignores `Range` gets the same answer from the stream: stop at the bound and
  * cancel, so a 29-minute deploy log cannot become tonight's read.
  */
-async function readTrace(api: Api, path: string): Promise<TraceRead> {
+async function readTrace(api: GitLabApiCall, path: string): Promise<TraceRead> {
   try {
     // `Range` is the caller's extra header; the auth header and the budget are
     // still the shape's.
@@ -360,7 +358,7 @@ async function readTrace(api: Api, path: string): Promise<TraceRead> {
  * needs.
  */
 async function deployments(
-  api: Api,
+  api: GitLabApiCall,
   project: string,
 ): Promise<Deployment[] | null> {
   const read = await getJson<Deployment[]>(
@@ -399,7 +397,7 @@ function failingJob(jobs: Job[]): Job | undefined {
 }
 
 async function lastRed(
-  api: Api,
+  api: GitLabApiCall,
   project: string,
   pipeline: Pipeline,
   environment: string,
@@ -467,7 +465,7 @@ export async function main({
   // rule's.
   const project = env.GITLAB_PROJECT_ID || env.CI_PROJECT_ID ||
     env.GITLAB_PROJECT || env.CI_PROJECT_PATH || "";
-  const api: Api = {
+  const api: GitLabApiCall = {
     apiUrl: gitlabApiUrl(env, "pipeline"),
     token: gitlabToken(env),
     fetchFn: fetchImpl,

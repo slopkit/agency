@@ -23,16 +23,13 @@ import {
   isStatusLabel,
   STATUS,
 } from "../gitlab/labels.ts";
+import type { LabelEvent } from "../gitlab/mr-history.ts";
 import { isDispatchFailureNote } from "../relay/wake-delivery.ts";
 import { ageInHours } from "../util/day.ts";
 import { isAgentReportNote, type NoteLike } from "./workflow-wait.ts";
 
 /** One `add` (or `remove`) from an MR's label history. */
-export type LaneLabelEvent = {
-  action: "add" | "remove";
-  label: string;
-  createdAt: string;
-};
+export type LaneLabelEvent = LabelEvent;
 
 /**
  * The moment the current status began: the label and the time it was added.
