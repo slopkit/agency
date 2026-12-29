@@ -19,6 +19,7 @@
  * `spec/janitor-<slug>`.
  */
 import { identityForRole } from "../agents/identities.ts";
+import type { Change } from "../forge/types.ts";
 import { KIT } from "./labels.ts";
 
 /** The janitor's GitLab user, read from the one identity catalog. */
@@ -31,6 +32,16 @@ export type JanitorLaneMr = {
   author?: { username?: string };
   source_branch?: string;
 };
+
+/** The lane's view of an open change read through the forge port. */
+export function toJanitorLaneMr(change: Change): JanitorLaneMr {
+  return {
+    iid: change.number,
+    labels: change.labels,
+    ...(change.author ? { author: change.author } : {}),
+    source_branch: change.sourceBranch,
+  };
+}
 
 /** The janitor's two lanes, as `mr_open_draft` names the kinds. */
 export type JanitorLane = "refactor" | "plan";

@@ -14,6 +14,7 @@
  * Runs as a CI job, so the endpoint is the pipeline's: `gitlabApiUrl` in
  * pipeline mode, where `CI_API_V4_URL` outranks `GITLAB_HOST`.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { createGitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
@@ -86,11 +87,6 @@ export async function refreshHooks(
   }
   return { updated, failed };
 }
-
-export type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 /**
  * Every project in the group and its subgroups, in GitLab's own order.

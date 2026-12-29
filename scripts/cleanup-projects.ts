@@ -27,7 +27,8 @@ import {
   probeCleanupAccess,
   readCleanupRun,
 } from "./cleanup-group.ts";
-import type { CleanupProject, FetchImpl, Log } from "./cleanup-group.ts";
+import type { CleanupProject, Log } from "./cleanup-group.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 
 export type RunOptions = {
   args: string[];

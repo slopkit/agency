@@ -12,6 +12,7 @@
  * Node built-ins. `readStewardPage` also cancels every response body it does not
  * read, because forty-eight polls that abandon bodies leak sockets.
  */
+import type { FetchImpl } from "../util/fetch.ts";
 import { errorMessage } from "../errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../gitlab/env.ts";
 import { gitlabFetch } from "../gitlab/http.ts";
@@ -20,11 +21,6 @@ import {
   memoryGroupFromEnv,
   memoryProjectFromEnv,
 } from "../memory/backend.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
 
 /**
  * The wiki project the steward's sessions write today's page to: `kit-memory`,
