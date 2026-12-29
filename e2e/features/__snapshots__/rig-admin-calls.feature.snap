@@ -1,0 +1,13 @@
+// Hunt Snapshot v1
+
+exports[`A refused child mint names the token label and the runtime's words › refused mint line`] = `
+rig-child-tokens: mint agency/developer: 403 {"error":"manages not allowed"}
+`;
+
+exports[`A refused token list names the request and the runtime's words › refused request line`] = `
+rig-child-tokens: GET /v1/tokens: 503 {"error":"runtime unavailable"}
+`;
+
+exports[`Stale Agency sessions are deleted on request and live ones kept › stale session line`] = `
+s1	agency-developer-old	running	jwt:gone (revoked or unknown)	RIG_TOKEN_DEVELOPER gets 403 for this name: the relay can neither prompt nor replace it
+`;
