@@ -17,8 +17,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
 import { GITHUB_API_URL, GitHubRequestError, githubRequest } from "../../src/github/http.ts";
-import { originAllowed } from "./http.ts";
-import { sendJson } from "../reply.ts";
+import { originAllowed, sendJson } from "./http.ts";
 import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
 import {
@@ -32,7 +31,6 @@ import { loginKey, type TenantStore, type WaitlistEntry } from "../../src/tenant
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { RuntimeRegistration } from "../../src/tenants/types.ts";
 
-const CONSOLE_REPLY_HEADERS = { "Cache-Control": "no-store" };
 
 export type HostedAdminDeps = {
   env: NodeJS.ProcessEnv;
@@ -317,28 +315,28 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     // Accounts are GitHub logins: ownership is asked of GitHub with the
     // signed-in person's token, so any other sign-in has no routes here.
     if (oauthConfigFromEnv(env)?.forge !== "github") {
-      sendJson(res, 404, { error: "not found" }, CONSOLE_REPLY_HEADERS);
+      sendJson(res, 404, { error: "not found" });
       return true;
     }
     const session = await deps.session(req);
     if (!session) {
-      sendJson(res, 401, { error: "sign in required" }, CONSOLE_REPLY_HEADERS);
+      sendJson(res, 401, { error: "sign in required" });
       return true;
     }
     if (req.method === "POST" && !originAllowed(req, deps)) {
-      sendJson(res, 403, { error: "bad origin" }, CONSOLE_REPLY_HEADERS);
+      sendJson(res, 403, { error: "bad origin" });
       return true;
     }
     try {
       const result = await route(req, session);
       if (req.method === "POST") deps.invalidate();
-      sendJson(res, 200, result, CONSOLE_REPLY_HEADERS);
+      sendJson(res, 200, result);
     } catch (error) {
       if (error instanceof Refused) {
-        sendJson(res, error.status, { error: error.message }, CONSOLE_REPLY_HEADERS);
+        sendJson(res, error.status, { error: error.message });
       } else {
         console.error("relay: hosted admin failed", error);
-        sendJson(res, 503, { error: "unavailable; try again" }, CONSOLE_REPLY_HEADERS);
+        sendJson(res, 503, { error: "unavailable; try again" });
       }
     }
     return true;

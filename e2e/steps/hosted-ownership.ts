@@ -29,15 +29,17 @@ type HostedState = {
   githubUrl?: string;
   pages: MembershipPage[];
   answer?: { status: number; body: unknown };
+  readHeaders?: ReplyHeaders;
   writes?: Record<string, WriteAnswer>;
 };
 
-type WriteAnswer = {
-  status: number;
-  body: unknown;
+type ReplyHeaders = {
   contentType: string | null;
   cacheControl: string | null;
+  xContentTypeOptions: string | null;
 };
+
+type WriteAnswer = { status: number; body: unknown } & ReplyHeaders;
 
 const OWNER = { login: "bob", id: 77 };
 
@@ -145,6 +147,11 @@ When("the owner asks the console which accounts they manage", async (ctx: Contex
   const res = await fetch(`${String(s.consoleUrl)}/api/hosted/me`);
   const body = await res.json().catch(() => null) as unknown;
   s.answer = { status: res.status, body };
+  s.readHeaders = {
+    contentType: res.headers.get("content-type"),
+    cacheControl: res.headers.get("cache-control"),
+    xContentTypeOptions: res.headers.get("x-content-type-options"),
+  };
 });
 
 Then(
@@ -189,6 +196,7 @@ When(
         body,
         contentType: res.headers.get("content-type"),
         cacheControl: res.headers.get("cache-control"),
+        xContentTypeOptions: res.headers.get("x-content-type-options"),
       };
     };
     s.writes = {
@@ -218,11 +226,17 @@ Then("the console lets the trusted-origin and same-origin writes past the origin
   }
 });
 
-Then("each hosted account answer carries the JSON content type and no-store cache control", (ctx: Context) => {
-  const writes = state(ctx).writes;
-  for (const [key, answer] of Object.entries(writes ?? {})) {
+Then("each hosted account answer carries the JSON content type, no-store cache control and nosniff header", (ctx: Context) => {
+  const s = state(ctx);
+  const answers = [
+    ...Object.entries(s.writes ?? {}),
+    ["accountsRead", s.readHeaders] as const,
+  ];
+  for (const [key, answer] of answers) {
+    assert.ok(answer, `${key} was not recorded`);
     assert.equal(answer.contentType, "application/json", key);
     assert.equal(answer.cacheControl, "no-store", key);
+    assert.equal(answer.xContentTypeOptions, "nosniff", key);
   }
 });
 

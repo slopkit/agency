@@ -1,9 +1,9 @@
-import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as v from "valibot";
 import type { AgentRole } from "../gitlab/labels.ts";
 import { getProjectModel } from "./model.ts";
+import { pathExists } from "../util/fs.ts";
 import {
   type AgentDevenvConfig,
   type SlopkitConfig,
@@ -42,20 +42,11 @@ export function shouldIncludeProjectDevenv(
   return agentDevenv.includeProject;
 }
 
-async function fileExists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function loadConfigModule(projectRoot: string): Promise<unknown> {
   const dir = join(projectRoot, ".slopkit");
   for (const name of CONFIG_CANDIDATES) {
     const path = join(dir, name);
-    if (!(await fileExists(path))) continue;
+    if (!(await pathExists(path))) continue;
     const mod = await import(pathToFileURL(path).href);
     return mod.default ?? mod;
   }
