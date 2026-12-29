@@ -18,6 +18,7 @@
  */
 
 import { errorMessage } from "../errors.ts";
+import type { FetchImpl } from "../util/fetch.ts";
 import { mintRigToken } from "./rig-admin.ts";
 import { CONTROL_TOKEN_UPLOAD } from "./session-control.ts";
 
@@ -68,7 +69,7 @@ export function operatorControlLabel(session?: string): string {
  */
 export async function mintOperatorControlToken(
   env: NodeJS.ProcessEnv = process.env,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: FetchImpl = fetch,
   session?: string,
 ): Promise<string | undefined> {
   return (await mintOperatorControl(env, fetchFn, session))?.token;
@@ -92,7 +93,7 @@ export function resetOperatorControlCache(): void {
 
 async function mintOperatorControl(
   env: NodeJS.ProcessEnv,
-  fetchFn: typeof fetch,
+  fetchFn: FetchImpl,
   session?: string,
 ): Promise<{ token: string; minted: boolean } | undefined> {
   const url = (env.RIG_RUNTIME_URL || "").trim();
@@ -141,7 +142,7 @@ async function mintOperatorControl(
 export async function refreshOperatorControlToken(
   env: NodeJS.ProcessEnv,
   session: { id: string; name: string },
-  fetchFn: typeof fetch = fetch,
+  fetchFn: FetchImpl = fetch,
 ): Promise<boolean> {
   const key = `${(env.RIG_RUNTIME_URL || "").trim()} ${operatorControlLabel(session.name)}`;
   const now = Date.now();

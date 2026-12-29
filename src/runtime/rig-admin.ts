@@ -8,6 +8,9 @@
  * protocol, so the URL, headers, body encoding, parsing and failure line live
  * here instead of in a client per script.
  */
+
+import type { FetchImpl } from "../util/fetch.ts";
+
 /** What `POST /v1/tokens` takes (the fields the relay uses). */
 export type MintRequest = {
   label: string;
@@ -37,7 +40,7 @@ export type RigTokenView = {
 export type RigAdminCall = {
   baseUrl: string;
   bearer: string;
-  fetchFn?: typeof fetch;
+  fetchFn?: FetchImpl;
 };
 
 async function rigFetch(
@@ -46,7 +49,7 @@ async function rigFetch(
   path: string,
   body?: unknown,
 ): Promise<Response> {
-  const fetchFn: typeof fetch = call.fetchFn ?? fetch;
+  const fetchFn: FetchImpl = call.fetchFn ?? fetch;
   return await fetchFn(`${call.baseUrl.replace(/\/+$/, "")}${path}`, {
     method,
     headers: {
@@ -82,7 +85,7 @@ export async function mintRigToken(
   baseUrl: string,
   bearer: string,
   body: MintRequest,
-  fetchFn: typeof fetch = fetch,
+  fetchFn: FetchImpl = fetch,
 ): Promise<MintedToken> {
   const res = await rigFetch({ baseUrl, bearer, fetchFn }, "POST", "/v1/tokens", body);
   const text = await res.text();

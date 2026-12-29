@@ -28,6 +28,7 @@
  */
 import { Pool } from "pg";
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { appJwt, mintInstallationToken, type GitHubAppCredentials } from "../src/github/app-auth.ts";
 import { githubPages, githubRequest } from "../src/github/http.ts";
 import {
@@ -127,7 +128,7 @@ export async function accountFacts(
 }
 
 /** Revoke tokens by label or id on every SlopKit runtime. */
-export function runtimeRevoker(env: NodeJS.ProcessEnv, secrets: SecretStore, fetchFn: typeof fetch = fetch) {
+export function runtimeRevoker(env: NodeJS.ProcessEnv, secrets: SecretStore, fetchFn: FetchImpl = fetch) {
   return async (labels: string[], ids: string[]): Promise<string[]> => {
     const revoked: string[] = [];
     for (const runtime of hostedRuntimesFromEnv(env)) {

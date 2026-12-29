@@ -31,6 +31,7 @@
  * into a secret store; progress goes to stderr.
  */
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { ALL_KIT_ROLES } from "../src/roles.ts";
 import {
   listRigTokens,
@@ -54,7 +55,7 @@ export function childLabel(role: string): string {
 }
 
 export type RigTokensIo = {
-  fetch?: typeof fetch;
+  fetch?: FetchImpl;
   out?: (line: string) => void;
   err?: (line: string) => void;
 };

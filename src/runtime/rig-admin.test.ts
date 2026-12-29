@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { FetchImpl } from "../util/fetch.ts";
 import {
   deleteRigToken,
   listRigTokens,
@@ -8,12 +9,12 @@ import {
 
 function runtime(handler: (method: string, path: string, init?: RequestInit) => Response) {
   const calls: Array<{ method: string; path: string; init?: RequestInit }> = [];
-  const fetchFn = vi.fn((url: string | URL | Request, init?: RequestInit) => {
+  const fetchFn: FetchImpl = vi.fn((url: string | URL | Request, init?: RequestInit) => {
     const path = String(url).replace("https://rig.test", "");
     const method = init?.method ?? "GET";
     calls.push({ method, path, ...(init ? { init } : {}) });
     return Promise.resolve(handler(method, path, init));
-  }) as unknown as typeof fetch;
+  });
   return { calls, fetchFn };
 }
 

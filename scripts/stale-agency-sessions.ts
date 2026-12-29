@@ -36,6 +36,7 @@
  * lists every session and token); the relay's RIG_TOKEN_<ROLE> values.
  */
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import {
   listRigTokens,
   rigAdminJson,
@@ -55,7 +56,7 @@ type SessionRow = {
 };
 
 export type StaleIo = {
-  fetch?: typeof fetch;
+  fetch?: FetchImpl;
   out?: (line: string) => void;
   err?: (line: string) => void;
 };
