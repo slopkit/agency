@@ -6,7 +6,7 @@ GitLab and GitHub work as before. Nothing here changes them.
 
 ## Set it up
 
-Pile needs a Rig (`[rig]` in its `docs/server.md`), and its token for that Rig has to allow the image: `rig token mint … --agent agency-pile`. The Rig needs `DEEPSEEK_API_KEY`, or the key of the model you choose.
+Pile needs a Rig (`[rig]` in its `docs/server.md`), and its token for that Rig has to allow the image: `rig token mint … --agent agency-pile`. That token also carries the key of the model, because a session gets only what its token has: `rig token secrets set <id> DEEPSEEK_API_KEY < key`, or the key of the model you choose. A session that was started before does not get it; start another Thread.
 
 ```sh
 pile login https://pile.example.com

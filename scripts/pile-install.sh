@@ -49,9 +49,16 @@ if git diff --cached --quiet; then
   exit
 fi
 git commit -qm "Add the workflow of SlopKit Agency"
-if ! git push -q origin HEAD; then
-  echo "workflow agency: not saved. A rule keeps this push off the default branch;" >&2
-  echo "add $template as .pile/workflows/agency.toml to pile-settings in a Thread." >&2
-  exit 1
+if ! git push -q origin HEAD 2>"$work/refused"; then
+  # A protected branch only changes when a Thread lands. Anything else is for a person.
+  grep -q "only changes when a Thread lands" "$work/refused" || { cat "$work/refused" >&2; exit 1; }
+  # The commit is made already, so its Stages are skipped.
+  thread="$(pile thread start "Add the workflow of SlopKit Agency" --repo pile-settings "${common[@]}" --json | jq -r '.id')"
+  branch="$(pile api GET "threads/$thread" "${common[@]}" | jq -r '.repos[0].branch')"
+  git push -q origin "HEAD:refs/heads/$branch"
+  if ! pile thread land "$thread" --skip-stages "${common[@]}" >&2; then
+    echo "workflow agency: not saved yet. Land it in Pile when what it says is done." >&2
+    exit 1
+  fi
 fi
 echo "workflow agency: saved in pile-settings"
