@@ -30,7 +30,7 @@ const ROLE_DIRS = readdirSync("agents", { withFileTypes: true })
 /** `flake.nix`'s role table, which the catalog and the identities share. */
 const FLAKE_ROLES = [
   ...readFileSync("flake.nix", "utf8").matchAll(
-    /^\s+([a-z]+) = "Agency [a-z]+: /gm,
+    /^\s+([a-z-]+) = "Agency(?: [a-z]+:|'s [a-z]+ in a Pile Thread:) /gm,
   ),
 ].map((m) => m[1]!).sort();
 
@@ -579,7 +579,7 @@ case "$*" in
     if [[ -n "\${FLEET_REAL:-}\${FLEET_MISSING:-}\${FLEET_UNREADABLE:-}\${FLEET_STILL_MISSING:-}" ]]; then
       exec "$REAL_NODE" --experimental-strip-types "$FAKE_FLEET_DRIVER" "$@"
     fi
-    echo "fleet-inventory fleet=12/12 missing= unreadable="
+    echo "fleet-inventory fleet=16/16 missing= unreadable="
     ;;
   *publish-dry-run.ts*) exec "$REAL_NODE" "$@" ;;
 esac
@@ -866,7 +866,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
 
     expect(status).toBe(0);
     expect(stdout).toContain(
-      `publish-agents summary: roles=${ROLE_DIRS.length} published=${ROLE_DIRS.length} failed=0 unchanged=0 layers_reused=2 layers_not_reused=0 freshness=ok fleet=12/12`,
+      `publish-agents summary: roles=${ROLE_DIRS.length} published=${ROLE_DIRS.length} failed=0 unchanged=0 layers_reused=2 layers_not_reused=0 freshness=ok fleet=16/16`,
     );
     // The fleet inventory ran once against the publish host, and an all-present
     // fleet made no extra publish call.
@@ -1055,7 +1055,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
       /^rig call: workspace update \(kit input\) budget=\d+s grace=\d+s$/m,
     );
     expect(stdout).toMatch(
-      /^rig call: publish 12 agent\(s\) as latest and 1a2b3c4 budget=\d+s grace=\d+s$/m,
+      /^rig call: publish 16 agent\(s\) as latest and 1a2b3c4 budget=\d+s grace=\d+s$/m,
     );
   });
 
@@ -1093,7 +1093,7 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
       SLEEP_FOR: "60",
     });
     expect(stdout).toContain(
-      "ERROR: publish 12 agent(s) as latest and 1a2b3c4 exceeded its 1s budget; killed after a 2s grace",
+      "ERROR: publish 16 agent(s) as latest and 1a2b3c4 exceeded its 1s budget; killed after a 2s grace",
     );
     expect(publishCalls(calls)).toHaveLength(1);
     // The CLI writes images as it goes, so some tags may be new: only the
@@ -1189,7 +1189,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     expect(stderr).toContain(
       "fleet MISSING developer@latest the registry has no such tag",
     );
-    expect(stdout).toContain("freshness=ok fleet=12/12");
+    expect(stdout).toContain("freshness=ok fleet=16/16");
   });
 
   it("reds naming the role whose latest is still missing after one repair", () => {
@@ -1202,7 +1202,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     expect(inventoryCalls(calls)).toHaveLength(2);
     expect(stdout).toContain("ERROR: fleet missing: developer");
     expect(stdout).toContain("fleet=MISSING:developer");
-    expect(stdout).not.toContain("fleet=12/12");
+    expect(stdout).not.toContain("fleet=16/16");
   });
 
   it("makes no repair publish for an unreadable role and reds naming both", () => {
@@ -1214,7 +1214,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     expect(inventoryCalls(calls)).toHaveLength(1);
     expect(stdout).toContain("ERROR: fleet unreadable: reviewer tester");
     expect(stdout).toContain("fleet=UNREADABLE:reviewer,tester");
-    expect(stdout).not.toContain("fleet=12/12");
+    expect(stdout).not.toContain("fleet=16/16");
     expect(stderr).toContain(
       "fleet UNREADABLE reviewer@latest the registry answered 503, so the tag could not be read",
     );
@@ -1234,7 +1234,7 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
       repairCall("developer"),
     ]);
     expect(stdout).toContain("layers=1 published=1 failed=0");
-    expect(stdout).toContain("freshness=ok fleet=12/12");
+    expect(stdout).toContain("freshness=ok fleet=16/16");
   });
 
   it("names the role and budget when the repair itself trips its bound", () => {
@@ -1271,16 +1271,16 @@ describe("publish-agents fleet inventory and repair", { timeout: SUBPROCESS_TIME
     ]);
     expect(inventoryCalls(calls)).toHaveLength(2);
     expect(stdout).toContain("failed=1");
-    expect(stdout).toContain("fleet=12/12");
+    expect(stdout).toContain("fleet=16/16");
   });
 
-  it("ends red and never claims 12/12 when Node cannot be found", () => {
+  it("ends red and never claims 16/16 when Node cannot be found", () => {
     const { calls, stdout, status } = runPublishScript({}, [], { node: false });
     expect(status).toBe(1);
     expect(inventoryCalls(calls)).toHaveLength(0);
     expect(stdout).toContain("ERROR: no Node to read the tags back");
     expect(stdout).toContain("freshness=red fleet=unknown");
-    expect(stdout).not.toContain("fleet=12/12");
+    expect(stdout).not.toContain("fleet=16/16");
   });
 });
 

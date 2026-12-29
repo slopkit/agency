@@ -23,8 +23,8 @@ turns GitLab webhooks into Rig sessions. `README.md` and `docs/guide.md` describ
 ## Runtime boundaries
 
 - On GitLab and GitHub agents run only as Flue on Rig sessions created by the relay. In SlopKit Pile
-  they run as OpenCode in the one image `agency-pile`, and Pile creates the sessions: nothing of the
-  relay, the labels or the `mr_*` tools belongs in `layers/pile-roles` (`docs/pile.md`). CI does issue sync, package checks,
+  they run as OpenCode in one image per role, `agency-pile-<role>`, and Pile creates the sessions: nothing of the
+  relay, the labels or the `mr_*` tools belongs in `layers/pile-roles` or `layers/pile-stages` (`docs/pile.md`). CI does issue sync, package checks,
   deploy and the daily lanes; it runs no agent jobs (`kit:agent:*`, workers, dual runs).
 - Agency agents and tools ship on the `agency` layer; `@flue` resolution stays in the flue layer,
   and the harness runner knows nothing about Flue.

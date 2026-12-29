@@ -4,16 +4,16 @@
 # there already stays as it is, so it is safe to run again; only the template is
 # replaced by this version.
 #
-# Usage: scripts/pile-install.sh [--org <name>] [--image <image>] [--model <provider/model>]
+# Usage: scripts/pile-install.sh [--org <name>] [--tag <tag>] [--model <provider/model>]
 #
 # Needs `pile` (signed in as an admin of the Organisation), git and jq.
 set -euo pipefail
 
-image=agency-pile model="" common=()
+tag="" model="" common=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --org) common=(--org "${2:?--org needs a name}"); shift 2 ;;
-    --image) image="${2:?--image needs a name}"; shift 2 ;;
+    --tag) tag=":${2:?--tag needs a name}"; shift 2 ;;
     --model) model="${2:?--model needs a name}"; shift 2 ;;
     *) sed -n '2,10s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
   esac
@@ -21,15 +21,23 @@ done
 for tool in pile git jq; do command -v "$tool" >/dev/null || { echo "$tool is missing" >&2; exit 1; }; done
 template="$(cd "$(dirname "$0")/.." && pwd)/templates/pile/workflows/agency.toml"
 
-here="$(pile api GET agents "${common[@]}" | jq -r '.[].name')"
-host="$(jq -nc --arg agent "$image" --arg model "$model" \
-  '{host: "rig", agent: $agent} + if $model == "" then {} else {model: $model} end')"
+# Each role has an image of its own, `agency-pile-<role>`.
+here="$(pile api GET agents "${common[@]}")"
 for role in planner developer reviewer tester documenter; do
-  if grep -qxF "$role" <<<"$here"; then
-    echo "agent $role: is there already, left as it is"
-  else
+  image="agency-pile-$role$tag"
+  agent="$(jq -c --arg name "$role" 'first(.[] | select(.name == $name)) // empty' <<<"$here")"
+  if [ -z "$agent" ]; then
+    host="$(jq -nc --arg agent "$image" --arg model "$model" \
+      '{host: "rig", agent: $agent} + if $model == "" then {} else {model: $model} end')"
     pile api POST agents "${common[@]}" -f "name=$role" -f "role=$role" -F "host=$host" >/dev/null
     echo "agent $role: made, on Rig's agent $image"
+  # The first version had one image for all of them.
+  elif jq -e '(.host.agent // "") | test("(^|/)agency-pile(:[^/]*)?$")' <<<"$agent" >/dev/null; then
+    host="$(jq -c --arg agent "$image" '.host + {agent: $agent}' <<<"$agent")"
+    pile api PATCH "agents/$(jq -r .id <<<"$agent")" "${common[@]}" -F "host=$host" >/dev/null
+    echo "agent $role: moved to Rig's agent $image"
+  else
+    echo "agent $role: is there already, left as it is"
   fi
 done
 

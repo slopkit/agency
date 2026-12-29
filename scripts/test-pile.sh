@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Agency on Pile for real: scripts/pile-install.sh puts it into the Organisation
 # of a local Pile, and one Thread goes from a request to landed code, with every
-# agent in the image `agency-pile` on a local Rig. The model is played by
+# agent in its own image `agency-pile-<role>` on a local Rig. The model is played by
 # scripts/test-pile.ts, so it costs nothing and says nothing about the prompts'
 # quality: it proves that the workflow, the image, its tools and Pile fit.
 #
@@ -30,12 +30,14 @@ trap stop EXIT
 export PILE_BIN="${CARGO_TARGET_DIR:-$pile/target}/debug/pile"
 export RIG_BIN="${CARGO_TARGET_DIR:-$rig/rig-cli/target}/debug/rig"
 export RIG_RUNTIME_BIN="${CARGO_TARGET_DIR:-$rig/runtime-rs/target}/debug/rig-runtime"
-export RIG_AGENT="$work/agency-pile.rig"
+# One file for each image.
+export RIG_AGENTS="$work/images"
+mkdir "$RIG_AGENTS"
 
-# The image as it is, with the played model in the place of DeepSeek.
+# The images as they are, with the played model in the place of DeepSeek.
 mkdir "$work/agency"
 git ls-files -z --cached --others --exclude-standard | tar --null -T - -c | tar -x -C "$work/agency"
-image="$work/agency/agents/agency-pile/default.nix"
+image="$work/agency/agents/pile-role.nix"
 sed -i '/^ *layers\.deepseek$/d; s|^  agent = {$|  agent = {\
     models = {\
       default = "played/one";\
@@ -49,6 +51,8 @@ sed -i '/^ *layers\.deepseek$/d; s|^  agent = {$|  agent = {\
 grep -q played/one "$image"
 git -C "$work/agency" init -q
 git -C "$work/agency" add -A
-(cd "$work/agency" && RIG_DATA_DIR="$work/data" "$RIG_BIN" agent export agency-pile -o "$RIG_AGENT")
+for role in planner developer reviewer tester documenter; do
+  (cd "$work/agency" && RIG_DATA_DIR="$work/data" "$RIG_BIN" agent export "agency-pile-$role" -o "$RIG_AGENTS/agency-pile-$role.rig")
+done
 
 "$pile/scripts/with-postgres.sh" node scripts/test-pile.ts

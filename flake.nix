@@ -34,7 +34,11 @@
         janitor = "Agency janitor: quality survey, small refactors, planned structural work.";
         operator = "Agency operator: chat-driven multi-repo orchestrator.";
         indexer = "Agency indexer: keep each project's knowledge base true.";
-        pile = "Agency pile: every role in a Pile Thread, from plan to landing.";
+        pile-planner = "Agency's planner in a Pile Thread: turn the request into a plan.";
+        pile-developer = "Agency's developer in a Pile Thread: build the plan and clear the way to landing.";
+        pile-reviewer = "Agency's reviewer in a Pile Thread: judge the code and then the documentation.";
+        pile-tester = "Agency's tester in a Pile Thread: try the change as its users will.";
+        pile-documenter = "Agency's documenter in a Pile Thread: keep the docs true.";
       };
 
       agentOut =
@@ -55,7 +59,7 @@
           opencode
           openrouter
           hunt
-          # What agency-pile composes besides: it runs without Flue and GitLab.
+          # What the images for Pile compose besides: they run without Flue and GitLab.
           deepseek
           pile
           shell
@@ -89,7 +93,8 @@
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
         pile-roles = import ./layers/pile-roles/default.nix;
-      };
+      }
+      // import ./layers/pile-stages/default.nix;
 
       # Workspace catalog for the Rust `rig publish` CLI, computed with the
       # engine's `eval` (same shape `rig.lib.workspace` produces). Without it
