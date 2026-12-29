@@ -64,8 +64,17 @@ Three readers act on a `failed` pipeline status without asking whether any job f
 
 A pipeline is judged by its jobs. When the only failed thing in a pipeline is a reviewer or tester
 verdict posted as a commit status, with no failed job behind it, the fleet treats the pipeline as
-not CI-failed: no failure wake, no count toward the cap, and no `pipeline_not_green` refusal. The
-verdict checks stay as they are, failed on changes requested, because repositories require them.
+not CI-failed: no failure wake, no count toward the cap, no `pipeline_not_green` refusal, and no
+`last-red` in the nightly report. The verdict checks stay as they are, failed on changes requested,
+because repositories require them.
+
+## Delivery shape
+
+- Size: medium
+- Shape: single-task
+- Rationale: one pure rule and its four readers land in one merge — the wake, the cap, the
+  merge gate and the nightly default-branch report — because a reader left out keeps acting
+  on the false red. No new state, no new surface, no configuration.
 
 ## User Stories
 
@@ -83,14 +92,26 @@ verdict checks stay as they are, failed on changes requested, because repositori
 ## Implementation Decisions
 
 - A pipeline is CI-failed when at least one of its jobs failed. A commit status that is not a job
-  (the reviewer's and tester's verdict checks) does not make it CI-failed.
-- The judgement is one rule shared by the pipeline-failure wake, the consecutive-failure cap and
-  the merge gate's newest-pipeline check. A pipeline with no jobs at all, or whose jobs were all
-  `success` or `skipped`, is not CI-failed.
+  (the reviewer's and tester's verdict checks) does not make it CI-failed. A pipeline with no jobs
+  at all, or whose jobs were all `success` or `skipped`, is not CI-failed.
+- The judgement is one rule shared by the pipeline-failure wake, the consecutive-failure cap, the
+  merge gate's newest-pipeline check and the nightly default-branch report.
 - A pipeline that is still running, pending or waiting is not green and keeps its current reading:
-  the merge gate keeps waiting, and no failure wake fires.
-- The merge gate reads the jobs of a pipeline whose status is `failed` before refusing; a pipeline
-  whose jobs all passed counts as green for the gate.
+  it is neither CI-failed nor green, the merge gate keeps waiting, and no failure wake fires.
+- When the pipeline's jobs cannot be read, or a forge has no way to list a run's jobs, the
+  pipeline keeps its current reading and a `failed` status stays CI-failed. A read that failed
+  must not hide a real red.
+- The wake judges the pipeline the event names: a `failed` event whose pipeline is not CI-failed
+  wakes nobody.
+- The consecutive-failure cap counts only leading pipelines that are CI-failed. A pipeline that
+  is not CI-failed ends the leading run the same way a success does, so an older real failure
+  behind a green build is not counted.
+- The merge gate reads the jobs of the newest pipeline when its status is `failed` and refuses
+  `pipeline_not_green` only when that pipeline is CI-failed. A failed pipeline whose jobs all
+  passed counts as green, and the gate goes on to conflicts, draft and merge.
+- The nightly default-branch report's `last-red` names a pipeline with a failed job. A failed
+  pipeline with no failed job is skipped for the next older failed pipeline that has one, and
+  `last-red=none` when none does. An unreadable job list keeps today's line.
 - The reviewer's and tester's verdict checks keep their current states and names. The external
   pipelines GitLab creates when a verdict arrives before any pipeline exist stay as they are.
 
@@ -98,13 +119,17 @@ verdict checks stay as they are, failed on changes requested, because repositori
 
 - The judgement is a pure rule over a pipeline and its job statuses, tested directly with the three
   shapes observed here: a failed job, a failed check with all jobs `success`, and a pipeline with no
-  jobs.
+  jobs; plus an unreadable and an absent job list, which keep the failed reading.
 - The pipeline-wake rule keeps its existing pure seam: a failed event for a pipeline with no
-  failed job decides no wake.
+  failed job decides no wake, and the relay's dispatch test shows no session is prompted for it.
 - The merge gate's existing fake-forge seam is the place to show that a merge request whose newest
   pipeline is `failed` with every job `success` merges instead of refusing
-  `pipeline_not_green`.
-- The cap count is tested alongside the wake rule, since both read the same judgement.
+  `pipeline_not_green`, and that an unreadable job list still refuses.
+- The cap count is tested alongside the wake rule, since both read the same judgement: a pipeline
+  with no failed job in the leading run ends the count instead of adding to it.
+- The nightly report's existing fake reads show the newest failed pipeline with every job `success`
+  skipped for an older failed pipeline that has a failed job, and `last-red=none` when no failed
+  pipeline has one.
 
 ## Out of Scope
 
@@ -115,6 +140,9 @@ verdict checks stay as they are, failed on changes requested, because repositori
   failed job.
 - The open `human::question` on `slopkit/roast!48` and the other open questions from earlier
   reviews.
+- The nightly stalled-merge report and nightly re-drive's `pipeline` stall reason: they read the
+  newest pipeline status alone, and a merge request at an approval status carries no failed
+  verdict check, so this false red does not put a merge request there.
 
 ## Further Notes
 
