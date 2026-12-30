@@ -80,6 +80,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Security
 
+- `kit:ensure-identities` writes `KIT_TOKEN_OPERATOR` as a protected variable.
+  The operator owns the group, and only jobs on the default branch need its token.
 - The CI template (`agentic.yml`) no longer puts `GITLAB_TOKEN` in the address
   it installs agency from. It showed in the process list of shared shell
   runners, and npm wrote it into the cached `node_modules/.package-lock.json`.
