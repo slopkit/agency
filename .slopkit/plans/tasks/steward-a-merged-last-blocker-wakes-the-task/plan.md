@@ -6,6 +6,7 @@ parent: steward-a-task-waits-for-its-blockers
 spec: steward-a-task-waits-for-its-blockers
 source_mr_iid: 446
 split_from_mr_iid: 446
+mr_iid: 469
 ---
 # Merging the last blocker wakes the waiting task's planner
 
