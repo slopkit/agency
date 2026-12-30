@@ -4,6 +4,9 @@ A reference for what the Agency agents are told, which skills they carry, and
 where the guidance has holes. It covers the runtime prompts (what an agent sees
 in a session), not the prompts used to develop Agency itself.
 
+It is about GitLab and GitHub. What the same roles are told in SlopKit Pile is in
+[pile.md](pile.md).
+
 There are eleven roles. Ten run on Flue; the operator runs on OpenCode. Most of
 them get their guidance from five places; a role with a daily job adds a sixth.
 

@@ -8,6 +8,19 @@ import {
 } from "../src/relay/operator-identity.ts";
 import { markColdStartHint as defaultMarkColdStartHint } from "../src/relay/cold-start.ts";
 import type { TriggerVars } from "../src/relay/gitlab-payload.ts";
+import type {
+  CloseIssueLaneFn,
+  FetchPreviousNoteFn,
+  MarkColdStartHintFn,
+  OpenIssueLaneFn,
+  PreviousNote,
+  ReadMrFn,
+  ReadMrLabelEventsFn,
+  ReadMrPipelinesFn,
+  ReadOpenJanitorMrsFn,
+  ReadProjectPathFn,
+  WriteMrLabelsFn,
+} from "../src/relay/types.ts";
 import type { KitRole } from "../src/roles.ts";
 import { forgeKindFromEnv } from "../src/forge/from-env.ts";
 import { envForgeConnection } from "../src/tenants/env-tenant.ts";
@@ -31,8 +44,6 @@ import {
   isHosted,
 } from "../src/tenants/hosted.ts";
 import type { TenantStore } from "../src/tenants/store.ts";
-import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
-import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import {
   gitlabApiUrlForBase,
   gitlabToken,
@@ -77,7 +88,6 @@ import { createConnectionHandlers } from "./connection-handlers.ts";
 import { sendBody } from "./reply.ts";
 import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
-import type { MarkColdStartHintFn } from "./agent-dispatch/types.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createHostedAccountHandler } from "./routes/hosted-account.ts";
 import { createHostedAppHandler } from "./routes/hosted-app.ts";
@@ -113,7 +123,6 @@ import {
   closeLaneIssue,
   ensureLabelCatalog,
   isEnrolled,
-  type IssueLaneOutcome,
   openLaneFromIssue,
 } from "../src/relay/forge-lane.ts";
 /** Shape the dashboard needs from the project list. */
@@ -124,16 +133,8 @@ type DashboardProjects = Array<{ id: string; path: string; name: string }>;
  * it, so a role marker can say which role wrote it. A bare string is an author
  * alone.
  */
-export type PreviousNote = { author: string; body?: string };
-
-export type FetchPreviousNoteAuthorFn = (opts: {
-  gitlabUrl: string;
-  projectId: string;
-  token: string;
-  mrIid: number;
-  currentNoteId?: number;
-}) => Promise<string | PreviousNote | null>;
-
+export type { PreviousNote };
+export type FetchPreviousNoteAuthorFn = FetchPreviousNoteFn;
 export type { MarkColdStartHintFn };
 
 export type RelayDeps = {
@@ -225,54 +226,24 @@ export type RelayDeps = {
     "ensured" | "not-enrolled"
   >;
   /** Open the lane change a summon on an issue asks for. Tests inject it. */
-  openIssueLane?: (opts: {
-    projectId: string;
-    issueNumber: number;
-    role: KitRole;
-    defaultBranch: string;
-    actor?: string;
-  }) => Promise<IssueLaneOutcome>;
+  openIssueLane?: OpenIssueLaneFn;
   /**
    * Close the issue a merged task's lane was opened for (`closeLaneIssue`).
    * Tests inject it.
    */
-  closeIssueLane?: (opts: {
-    projectId: string;
-    issueNumber: number;
-    changeNumber: number;
-  }) => Promise<"closed" | "already-closed">;
-  readMr?: (opts: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<{
-    id: number;
-    labels: string[];
-    state: string;
-    title?: string;
-    webUrl?: string;
-    hasConflicts?: boolean;
-    detailedMergeStatus?: string | null;
-  } | null>;
+  closeIssueLane?: CloseIssueLaneFn;
+  readMr?: ReadMrFn;
   /**
    * `group/project` for one project id, for the re-drive's session context.
    * Tests inject it so no handler test reaches GitLab.
    */
-  readProjectPath?: (opts: {
-    projectId: string;
-    token: string;
-  }) => Promise<string | null>;
+  readProjectPath?: ReadProjectPathFn;
   /**
    * Write an MR's full label list. Used by the merge strip and by the
    * `human::question` clear, so it is not merge-only; tests assert on the
    * list it was given.
    */
-  writeMrLabels?: (opts: {
-    projectId: string;
-    mrIid: number;
-    labels: string[];
-    token: string;
-  }) => Promise<void>;
+  writeMrLabels?: WriteMrLabelsFn;
   /**
    * An MR's label history, for the re-drive's waiting period.
    *
@@ -280,11 +251,7 @@ export type RelayDeps = {
    * relay reads the status label and its clock itself and composes the prompt
    * from them. Tests inject this so no handler test reaches GitLab.
    */
-  readMrLabelEvents?: (opts: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<LaneLabelEvent[]>;
+  readMrLabelEvents?: ReadMrLabelEventsFn;
   /**
    * The MR's pipelines; tests replace it.
    *
@@ -292,20 +259,13 @@ export type RelayDeps = {
    * picked by id. A list with no ids cannot be ordered, which is answered with
    * no pipeline fact rather than with a guess.
    */
-  readMrPipelines?: (opts: {
-    projectId: string;
-    mrIid: number;
-    token: string;
-  }) => Promise<Array<{ id?: number; status: string }>>;
+  readMrPipelines?: ReadMrPipelinesFn;
   /**
    * Open `kit::refactor` / `kit::spec` MRs, for the janitor's post-merge sweep.
    * The default reads GitLab; tests inject the list so no handler test reaches
    * the network.
    */
-  readOpenJanitorMrs?: (opts: {
-    projectId: string;
-    token: string;
-  }) => Promise<JanitorLaneMr[]>;
+  readOpenJanitorMrs?: ReadOpenJanitorMrsFn;
   /**
    * Prompt the operator's conversation session. Resolves `false` when the
    * session does not exist, so the relay only logs the skip.

@@ -60,11 +60,18 @@ import { envTokenProvider } from "../src/tenants/env-tenant.ts";
 import { preflightIdentities } from "../src/tenants/identities.ts";
 import { withRoleMarker } from "../src/forge/note-role.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
-import type { JanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { KIT } from "../src/gitlab/labels.ts";
-import type { LaneLabelEvent } from "../src/integration/unstarted-lanes.ts";
+import { toJanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
-import type { AgentWork } from "../src/relay/types.ts";
+import type {
+  AgentWork,
+  ReadMrFn,
+  ReadMrLabelEventsFn,
+  ReadMrPipelinesFn,
+  ReadOpenJanitorMrsFn,
+  ReadProjectPathFn,
+  WriteMrLabelsFn,
+} from "../src/relay/types.ts";
 import { refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
 import { createSubscriptionStore } from "../src/subscriptions/store.ts";
@@ -464,28 +471,12 @@ export function forgeForProject(
   }));
 }
 
-export async function defaultReadMr(opts: {
-  projectId: string;
-  mrIid: number;
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<{
-  id: number;
-  labels: string[];
-  state: string;
-  title?: string;
-  webUrl?: string;
-  /**
-   * What the merge endpoint would refuse on, from the same read.
-   *
-   * The re-drive's wake names the refusal the merge reports, and these are the
-   * two signals it comes from. Everything else a caller reads this for only
-   * needs labels and state, so they are optional rather than a second read.
-   */
-  hasConflicts?: boolean;
-  detailedMergeStatus?: string | null;
-} | null> {
+export async function defaultReadMr(
+  opts: Parameters<ReadMrFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadMrFn> {
   const mr = await forgeForProject(opts.projectId, opts.token, opts.env)
     .getChange(opts.mrIid);
   return {
@@ -499,34 +490,31 @@ export async function defaultReadMr(opts: {
   };
 }
 
-export async function defaultReadProjectPath(opts: {
-  projectId: string;
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<string | null> {
+export async function defaultReadProjectPath(
+  opts: Parameters<ReadProjectPathFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadProjectPathFn> {
   return await forgeForProject(opts.projectId, opts.token, opts.env).getRepoPath();
 }
 
-export async function defaultReadMrLabelEvents(opts: {
-  projectId: string;
-  mrIid: number;
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<LaneLabelEvent[]> {
+export async function defaultReadMrLabelEvents(
+  opts: Parameters<ReadMrLabelEventsFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadMrLabelEventsFn> {
   return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listLabelEvents(opts.mrIid);
 }
 
-export async function defaultWriteMrLabels(opts: {
-  projectId: string;
-  mrIid: number;
-  labels: string[];
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<void> {
+export async function defaultWriteMrLabels(
+  opts: Parameters<WriteMrLabelsFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<WriteMrLabelsFn> {
   await forgeForProject(opts.projectId, opts.token, opts.env).updateChange(
     opts.mrIid,
     { labels: opts.labels },
@@ -583,31 +571,25 @@ export async function defaultRecordSession(
   }
 }
 
-export async function defaultReadMrPipelines(opts: {
-  projectId: string;
-  mrIid: number;
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<Array<{ status: string }>> {
+export async function defaultReadMrPipelines(
+  opts: Parameters<ReadMrPipelinesFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadMrPipelinesFn> {
   return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listCiRuns(opts.mrIid);
 }
 
-export async function defaultReadOpenJanitorMrs(opts: {
-  projectId: string;
-  token: string;
-  /** The handler's env: which forge and host; the process env when absent. */
-  env?: NodeJS.ProcessEnv;
-}): Promise<JanitorLaneMr[]> {
+export async function defaultReadOpenJanitorMrs(
+  opts: Parameters<ReadOpenJanitorMrsFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadOpenJanitorMrsFn> {
   const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
     .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
-  return changes.map((c) => ({
-    iid: c.number,
-    labels: c.labels,
-    ...(c.author ? { author: c.author } : {}),
-    source_branch: c.sourceBranch,
-  }));
+  return changes.map(toJanitorLaneMr);
 }
 
 export async function defaultPreflight(

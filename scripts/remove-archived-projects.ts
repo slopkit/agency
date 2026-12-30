@@ -25,15 +25,7 @@ import {
   probeCleanupAccess,
   readCleanupRun,
 } from "./cleanup-group.ts";
-import type { CleanupProject, FetchImpl, Log } from "./cleanup-group.ts";
-
-export type RunOptions = {
-  args: string[];
-  env: Record<string, string | undefined>;
-  fetchImpl: FetchImpl;
-  log?: Log;
-  logError?: Log;
-};
+import type { CleanupProject, CleanupRunOptions } from "./cleanup-group.ts";
 
 export function projectAgeAt(p: CleanupProject): Date {
   return new Date(p.last_activity_at || p.created_at);
@@ -47,7 +39,7 @@ export async function main({
   fetchImpl,
   log = console.log,
   logError = console.error,
-}: RunOptions): Promise<Summary | null> {
+}: CleanupRunOptions): Promise<Summary | null> {
   const run = readCleanupRun({
     args,
     env,

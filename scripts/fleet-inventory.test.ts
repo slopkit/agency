@@ -48,9 +48,9 @@ describe("classifyFleetAnswer", () => {
 });
 
 describe("readFleetInventory", () => {
-  it("reads every role's latest at the read-back's card address and says 11/11", async () => {
+  it("reads every role's latest at the read-back's card address and says 16/16", async () => {
     const roles = workspaceRoles();
-    expect(roles).toHaveLength(11);
+    expect(roles).toHaveLength(16);
     const urls: string[] = [];
     const log: string[] = [];
     const inventory = await readFleetInventory({
@@ -67,7 +67,7 @@ describe("readFleetInventory", () => {
     expect(inventory.missing).toEqual([]);
     expect(inventory.unreadable).toEqual([]);
     expect(log).toEqual([]);
-    expect(fleetToken(summarizeFleet(inventory))).toBe("fleet=11/11");
+    expect(fleetToken(summarizeFleet(inventory))).toBe("fleet=16/16");
   });
 
   it("names the one missing role and prints one MISSING line", async () => {
@@ -79,7 +79,7 @@ describe("readFleetInventory", () => {
       log: (line) => log.push(line),
     });
     expect(inventory.missing).toEqual(["developer"]);
-    expect(inventory.present).toHaveLength(10);
+    expect(inventory.present).toHaveLength(15);
     expect(log).toEqual([
       "fleet MISSING developer@latest the registry has no such tag",
     ]);

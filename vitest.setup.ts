@@ -16,3 +16,9 @@ const testDsn = process.env.FLUE_DATABASE_URL || process.env.DATABASE_URL;
 if (testDsn) process.env.KIT_TEST_DATABASE_URL = testDsn;
 delete process.env.FLUE_DATABASE_URL;
 delete process.env.DATABASE_URL;
+
+// CI jobs also hold the production runtime's address and administrative token.
+// The relay reads both from the environment when it starts an operator, so tests
+// minted real control tokens there and timed out whenever the runtime was slow.
+delete process.env.RIG_RUNTIME_URL;
+delete process.env.RIG_RUNTIME_TOKEN;

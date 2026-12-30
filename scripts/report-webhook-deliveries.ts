@@ -29,11 +29,12 @@
  * candidate gets one `webhook-redrive:` outcome line beside the counts; the
  * counting lines, the summary and the exit code stay as they were.
  */
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { GitLabClient, type GitLabNote } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { splitGroupProjects } from "../src/gitlab/group-projects.ts";
-import { gitlabPages } from "../src/gitlab/http.ts";
+import { gitlabPages, type GitLabApiCall } from "../src/gitlab/http.ts";
 import {
   redriveEndpoint,
   requestRedrive,
@@ -48,13 +49,6 @@ import {
   type RefusedEntry,
 } from "../src/integration/webhook-redrive.ts";
 import { flagValue } from "../src/util/cli-args.ts";
-
-type FetchImpl = (
-  input: string | URL | Request,
-  init?: RequestInit,
-) => Promise<Response>;
-
-type Api = { apiUrl: string; token: string; fetchFn: FetchImpl };
 
 /** The path every enrolled project's relay hook ends in. */
 export const RELAY_HOOK_PATH = "/hooks/gitlab";
@@ -154,7 +148,7 @@ async function read<T>(fn: () => Promise<T>): Promise<Read<T>> {
 
 type ProjectListing = { projects: Project[]; shared: Project[] };
 
-function listProjects(api: Api, group: string): Promise<Read<ProjectListing>> {
+function listProjects(api: GitLabApiCall, group: string): Promise<Read<ProjectListing>> {
   return read(async () => {
     const { items } = await gitlabPages<Project>({
       ...api,
@@ -167,7 +161,7 @@ function listProjects(api: Api, group: string): Promise<Read<ProjectListing>> {
   });
 }
 
-function listHooks(api: Api, projectId: number): Promise<Read<Hook[]>> {
+function listHooks(api: GitLabApiCall, projectId: number): Promise<Read<Hook[]>> {
   return read(async () =>
     (await gitlabPages<Hook>({
       ...api,
@@ -180,7 +174,7 @@ function listHooks(api: Api, projectId: number): Promise<Read<Hook[]>> {
 
 /** Failed deliveries newest first, read until they are older than `since`. */
 function failedEvents(
-  api: Api,
+  api: GitLabApiCall,
   projectId: number,
   hookId: number,
   since: Date,
@@ -240,7 +234,7 @@ type ProjectResult = {
 };
 
 async function readProject(
-  api: Api,
+  api: GitLabApiCall,
   project: Project,
   since: Date,
 ): Promise<ProjectResult> {
@@ -300,7 +294,7 @@ function plannedLine(entry: PlannedRefusedEntry): string {
 }
 
 type RedriveContext = {
-  api: Api;
+  api: GitLabApiCall;
   env: NodeJS.ProcessEnv;
   fetchImpl: FetchImpl;
   log: (line: string) => void;
@@ -439,7 +433,7 @@ export async function main(opts: {
   }
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - hours * 3_600_000);
-  const api: Api = {
+  const api: GitLabApiCall = {
     apiUrl: gitlabApiUrl(opts.env, "pipeline"),
     token,
     fetchFn: opts.fetchImpl,

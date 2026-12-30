@@ -17,7 +17,8 @@ import type { DispatchDeps } from "../dispatch.ts";
 import { defaultWriteMrLabels } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
-import type { OpenDispatchSlice, WriteMrLabelsFn } from "./types.ts";
+import type { WriteMrLabelsFn } from "../../src/relay/types.ts";
+import type { OpenDispatchSlice } from "./types.ts";
 
 export type OpenHandlerInput = OpenDispatchSlice & { run: RunWork };
 

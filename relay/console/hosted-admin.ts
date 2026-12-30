@@ -17,7 +17,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { BodyTooLarge, readBody } from "../http-body.ts";
 import { GITHUB_API_URL, GitHubRequestError, githubRequest } from "../../src/github/http.ts";
-import { requestOrigin } from "./app.ts";
+import { originAllowed, sendJson } from "./http.ts";
 import { oauthConfigFromEnv } from "./oauth.ts";
 import type { ConsoleSession } from "./sessions.ts";
 import {
@@ -30,6 +30,7 @@ import { ownedAccounts } from "../../src/tenants/ownership.ts";
 import { loginKey, type TenantStore, type WaitlistEntry } from "../../src/tenants/store.ts";
 import type { SecretStore } from "../../src/tenants/secrets.ts";
 import type { RuntimeRegistration } from "../../src/tenants/types.ts";
+
 
 export type HostedAdminDeps = {
   env: NodeJS.ProcessEnv;
@@ -52,22 +53,11 @@ class Refused extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" })
-    .end(JSON.stringify(body));
-}
-
 export function createHostedAdmin(deps: HostedAdminDeps) {
   const { env, store, secrets } = deps;
   const apiUrl = (env.GITHUB_API_URL || GITHUB_API_URL).replace(/\/+$/, "");
   const offered = (): HostedRuntime[] => hostedRuntimesFromEnv(env);
   const isAdmin = (s: ConsoleSession) => hostedAdmins(env).has(s.userId);
-
-  const sameOrigin = (req: IncomingMessage): boolean => {
-    const origin = String(req.headers.origin || "").replace(/\/$/, "");
-    if (origin) return origin === requestOrigin(req, deps);
-    return String(req.headers["sec-fetch-site"] || "") === "same-origin";
-  };
 
   const json = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
     try {
@@ -325,28 +315,28 @@ export function createHostedAdmin(deps: HostedAdminDeps) {
     // Accounts are GitHub logins: ownership is asked of GitHub with the
     // signed-in person's token, so any other sign-in has no routes here.
     if (oauthConfigFromEnv(env)?.forge !== "github") {
-      send(res, 404, { error: "not found" });
+      sendJson(res, 404, { error: "not found" });
       return true;
     }
     const session = await deps.session(req);
     if (!session) {
-      send(res, 401, { error: "sign in required" });
+      sendJson(res, 401, { error: "sign in required" });
       return true;
     }
-    if (req.method === "POST" && !sameOrigin(req)) {
-      send(res, 403, { error: "bad origin" });
+    if (req.method === "POST" && !originAllowed(req, deps)) {
+      sendJson(res, 403, { error: "bad origin" });
       return true;
     }
     try {
       const result = await route(req, session);
       if (req.method === "POST") deps.invalidate();
-      send(res, 200, result);
+      sendJson(res, 200, result);
     } catch (error) {
       if (error instanceof Refused) {
-        send(res, error.status, { error: error.message });
+        sendJson(res, error.status, { error: error.message });
       } else {
         console.error("relay: hosted admin failed", error);
-        send(res, 503, { error: "unavailable; try again" });
+        sendJson(res, 503, { error: "unavailable; try again" });
       }
     }
     return true;

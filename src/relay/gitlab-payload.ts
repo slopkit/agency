@@ -143,38 +143,3 @@ export function mapWebhookToTriggerVars(event: ForgeEvent): TriggerVars | null {
 
   return null;
 }
-
-export function projectFromWebhook(event: unknown): {
-  id: string;
-  defaultBranch: string;
-  pathWithNamespace?: string;
-  namespace?: string;
-} | null {
-  if (!event || typeof event !== "object") return null;
-  const project = (event as Record<string, unknown>).project as
-    | {
-      id?: number | string;
-      default_branch?: string;
-      path_with_namespace?: string;
-      namespace?: string | { full_path?: string; path?: string };
-    }
-    | undefined;
-  if (!project?.id) return null;
-  const pathWithNamespace = project.path_with_namespace?.trim() || undefined;
-  let namespace: string | undefined;
-  if (typeof project.namespace === "string" && project.namespace.trim()) {
-    namespace = project.namespace.trim();
-  } else if (project.namespace && typeof project.namespace === "object") {
-    namespace =
-      project.namespace.full_path?.trim() || project.namespace.path?.trim() ||
-      undefined;
-  } else if (pathWithNamespace?.includes("/")) {
-    namespace = pathWithNamespace.slice(0, pathWithNamespace.lastIndexOf("/"));
-  }
-  return {
-    id: String(project.id),
-    defaultBranch: project.default_branch || "main",
-    ...(pathWithNamespace ? { pathWithNamespace } : {}),
-    ...(namespace ? { namespace } : {}),
-  };
-}

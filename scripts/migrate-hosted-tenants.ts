@@ -28,8 +28,15 @@
  */
 import { Pool } from "pg";
 import { errorMessage } from "../src/errors.ts";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { appJwt, mintInstallationToken, type GitHubAppCredentials } from "../src/github/app-auth.ts";
 import { githubPages, githubRequest } from "../src/github/http.ts";
+import {
+  deleteRigToken,
+  listRigTokens,
+  type RigAdminCall,
+  type RigTokenView,
+} from "../src/runtime/rig-admin.ts";
 import { hostedAppFromEnv, hostedRuntimesFromEnv, type HostedApp } from "../src/tenants/hosted.ts";
 import {
   accountsToLookUp,
@@ -121,21 +128,30 @@ export async function accountFacts(
 }
 
 /** Revoke tokens by label or id on every SlopKit runtime. */
-export function runtimeRevoker(env: NodeJS.ProcessEnv, secrets: SecretStore, fetchFn: typeof fetch = fetch) {
+export function runtimeRevoker(env: NodeJS.ProcessEnv, secrets: SecretStore, fetchFn: FetchImpl = fetch) {
   return async (labels: string[], ids: string[]): Promise<string[]> => {
     const revoked: string[] = [];
     for (const runtime of hostedRuntimesFromEnv(env)) {
       const admin = await secrets.get(runtime.tokenRef);
       if (!admin) throw new Error(`${runtime.name}: ${runtime.tokenRef} is unset`);
-      const base = runtime.url.replace(/\/+$/, "");
-      const headers = { authorization: `Bearer ${admin}` };
-      const res = await fetchFn(`${base}/v1/tokens`, { headers });
-      if (!res.ok) throw new Error(`${runtime.name}: GET /v1/tokens: HTTP ${res.status}`);
-      const { tokens = [] } = (await res.json()) as { tokens?: Array<{ id: string; label: string; revoked?: boolean }> };
+      const call: RigAdminCall = {
+        baseUrl: runtime.url.replace(/\/+$/, ""),
+        bearer: admin,
+        fetchFn,
+      };
+      let tokens: RigTokenView[];
+      try {
+        tokens = await listRigTokens(call);
+      } catch (error) {
+        throw new Error(`${runtime.name}: ${errorMessage(error)}`);
+      }
       for (const t of tokens) {
         if (t.revoked || !(labels.includes(t.label) || ids.includes(t.id))) continue;
-        const del = await fetchFn(`${base}/v1/tokens/${encodeURIComponent(t.id)}`, { method: "DELETE", headers });
-        if (!del.ok && del.status !== 404) throw new Error(`${runtime.name}: revoke ${t.id}: HTTP ${del.status}`);
+        try {
+          await deleteRigToken(call, t.id, { allowMissing: true });
+        } catch (error) {
+          throw new Error(`${runtime.name}: revoke ${t.id}: ${errorMessage(error)}`);
+        }
         revoked.push(`${runtime.name}:${t.id}`);
       }
     }

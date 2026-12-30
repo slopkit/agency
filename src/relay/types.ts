@@ -1,4 +1,8 @@
 import type { RedrivePreflight } from "../agent-ci/preflight.ts";
+import type { JanitorLaneMr } from "../gitlab/janitor-lane.ts";
+import type { LaneLabelEvent } from "../integration/unstarted-lanes.ts";
+import type { KitRole } from "../roles.ts";
+import type { IssueLaneOutcome } from "./forge-lane.ts";
 
 export type JobMode = "agent" | "split" | "epic-split" | "wipe";
 
@@ -53,4 +57,103 @@ export type AgentWork = {
   author?: string;
   mrTitle?: string;
   mrUrl?: string;
+};
+
+/**
+ * The relay's wiring contracts: the forge and runtime reads its event handlers
+ * and its server/env wiring share, declared once so a reader's shape changes
+ * in one place rather than in each provider's signature.
+ */
+
+/** One merge request read, as the wiring's `readMr` provides it. */
+export type ReadMrFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}) => Promise<{
+  id: number;
+  labels: string[];
+  state: string;
+  title?: string;
+  webUrl?: string;
+  /**
+   * What the merge endpoint would refuse on, from the same read.
+   *
+   * The re-drive's wake names the refusal the merge reports, and these are the
+   * two signals it comes from. Everything else a caller reads this for only
+   * needs labels and state, so they are optional rather than a second read.
+   */
+  hasConflicts?: boolean;
+  detailedMergeStatus?: string | null;
+} | null>;
+
+/** One merge request's pipelines, newest first as the host lists them. */
+export type ReadMrPipelinesFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}) => Promise<Array<{ id?: number; status: string }>>;
+
+/** One label write, as the wiring's `writeMrLabels` provides it. */
+export type WriteMrLabelsFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  labels: string[];
+  token: string;
+}) => Promise<void>;
+
+/** An MR's label history, for the re-drive's waiting period. */
+export type ReadMrLabelEventsFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}) => Promise<LaneLabelEvent[]>;
+
+/** `group/project` for one project id, for the re-drive's session context. */
+export type ReadProjectPathFn = (opts: {
+  projectId: string;
+  token: string;
+}) => Promise<string | null>;
+
+/** The previous non-system note, as the wiring's `fetchPrevNote` reads it. */
+export type PreviousNote = { author: string; body?: string };
+
+export type FetchPreviousNoteFn = (opts: {
+  gitlabUrl: string;
+  projectId: string;
+  token: string;
+  mrIid: number;
+  currentNoteId?: number;
+}) => Promise<string | PreviousNote | null>;
+
+export type OpenIssueLaneFn = (opts: {
+  projectId: string;
+  issueNumber: number;
+  role: KitRole;
+  defaultBranch: string;
+  actor?: string;
+}) => Promise<IssueLaneOutcome>;
+
+/** Close the issue a merged task's lane was opened for. */
+export type CloseIssueLaneFn = (opts: {
+  projectId: string;
+  issueNumber: number;
+  changeNumber: number;
+}) => Promise<"closed" | "already-closed">;
+
+/** The open `kit::refactor` / `kit::spec` MRs, for the janitor merge sweep. */
+export type ReadOpenJanitorMrsFn = (opts: {
+  projectId: string;
+  token: string;
+}) => Promise<JanitorLaneMr[]>;
+
+/** Mark the merge request so its next session reads the tree afresh. */
+export type MarkColdStartHintFn = (
+  projectId: string,
+  mrIid: number,
+) => void | Promise<void>;
+
+/** One wake per label state; see `createLabelWakeGate`. */
+export type LabelWakeGate = {
+  admit(change: string, labels: readonly string[]): boolean;
 };
