@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentUsernameForRole } from "../agents/role-username.ts";
 import {
+  branchLookupPath,
+  branchWaitDecision,
   commitFromAgentRole,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
@@ -196,6 +198,72 @@ describe("pollUntil", () => {
     );
     expect(value).toBe("ok");
     expect(n).toBe(2);
+  });
+});
+
+describe("branchWaitDecision", () => {
+  const context = { branch: "spec/demo", project: 1142 };
+  const deadline = 900_000;
+  const notFound = {
+    kind: "not-found" as const,
+    detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 404: Branch Not Found",
+  };
+
+  it("encodes the branch name as one path segment", () => {
+    expect(branchLookupPath(1142, "spec/demo")).toBe(
+      "/projects/1142/repository/branches/spec%2Fdemo",
+    );
+  });
+
+  it("keeps waiting while the branch lookup answers not-found", () => {
+    expect(branchWaitDecision(notFound, 0, deadline, context)).toEqual({
+      verdict: "wait",
+    });
+    expect(branchWaitDecision(notFound, deadline - 1, deadline, context))
+      .toEqual({ verdict: "wait" });
+  });
+
+  it("ends the wait when GitLab reports the branch", () => {
+    expect(
+      branchWaitDecision({ kind: "present" }, 4_000, deadline, context),
+    ).toEqual({ verdict: "present" });
+  });
+
+  it("fails at once on any error other than not-found", () => {
+    const forbidden = branchWaitDecision(
+      {
+        kind: "error",
+        detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 403: Forbidden",
+      },
+      0,
+      deadline,
+      context,
+    );
+    expect(forbidden.verdict).toBe("fail");
+    expect(forbidden.verdict === "fail" && forbidden.message).toContain(
+      "403: Forbidden",
+    );
+    expect(
+      branchWaitDecision(
+        {
+          kind: "error",
+          detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 500: boom",
+        },
+        0,
+        deadline,
+        context,
+      ).verdict,
+    ).toBe("fail");
+  });
+
+  it("fails at the deadline naming the branch, the project and the last answer", () => {
+    const decision = branchWaitDecision(notFound, deadline, deadline, context);
+    expect(decision.verdict).toBe("fail");
+    if (decision.verdict !== "fail") return;
+    expect(decision.message).toContain("spec/demo");
+    expect(decision.message).toContain("1142");
+    expect(decision.message).toContain("404: Branch Not Found");
+    expect(decision.message).toContain("after 900s");
   });
 });
 
