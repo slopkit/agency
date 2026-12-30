@@ -155,6 +155,74 @@ describe("pushLocalMerge", () => {
     await expect(pushLocalMerge(input())).rejects.toThrow(/conflict markers/);
   });
 
+  it("refuses a directory, which would bring its ignored files", async () => {
+    const tip = await git(remote, "rev-parse", "task");
+    await mergeMain();
+    await mkdir(join(checkout, "src"));
+    await writeFile(join(checkout, ".gitignore"), ".env\n");
+    await writeFile(join(checkout, "src/.env"), "SECRET=1\n");
+    await expect(pushLocalMerge(input({ paths: ["shared.txt", "src"] })))
+      .rejects.toThrow(/src is not a file/);
+    expect(await git(remote, "rev-parse", "task")).toBe(tip);
+  });
+
+  it("removes a conflicted file that is still on disk", async () => {
+    await mergeMain();
+    await pushLocalMerge(input({ paths: [], removals: ["shared.txt"] }));
+    await expectMerged();
+    expect(await git(remote, "ls-tree", "task", "shared.txt")).toBe("");
+  });
+
+  it("keeps a committed merge of main while the branch itself is being merged", async () => {
+    await mergeMain();
+    await git(checkout, "commit", "-qam", "local merge");
+    const other = join(base, "other");
+    await git(base, "clone", "-q", "-b", "task", remote, other);
+    await commit(other, { "shared.txt": "task again\n" }, "sent through the API");
+    await git(other, "push", "-q", "origin", "task");
+    await git(checkout, "fetch", "-q");
+    await expect(git(checkout, "merge", "origin/task")).rejects.toThrow();
+    await writeFile(join(checkout, "shared.txt"), "all\n");
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await expectMerged();
+    expect(await show("shared.txt")).toBe("all");
+  });
+
+  describe("another branch", () => {
+    beforeEach(async () => {
+      const seed = join(base, "seed");
+      await git(seed, "checkout", "-qb", "docs", "main~1");
+      await commit(seed, { "clean.txt": "docs\n" }, "docs work");
+      await git(seed, "push", "-q", "origin", "docs");
+    });
+
+    it.each([
+      ["in progress", false],
+      ["committed", true],
+    ])("leaves it to the API when the merge was made for task (%s)", async (_, committed) => {
+      await mergeMain();
+      if (committed) await git(checkout, "commit", "-qam", "local merge");
+      expect(await pushLocalMerge(input({ branch: "docs", paths: ["task.txt"] }))).toBeNull();
+      expect(await pushLocalMerge(input())).not.toBeNull();
+    });
+  });
+
+  it("knows its own branch on a detached HEAD", async () => {
+    await git(checkout, "checkout", "-q", "--detach");
+    await mergeMain();
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await expectMerged();
+  });
+
+  it("knows its own branch when the checkout never had the pushed commits", async () => {
+    // The role worked from main and sent everything through the API.
+    await git(checkout, "checkout", "-qB", "task", "origin/main~1");
+    await commit(checkout, { "shared.txt": "task\n", "task.txt": "t\n" }, "same work, local");
+    await mergeMain();
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await expectMerged();
+  });
+
   it("leaves an ordinary push to the API", async () => {
     await writeFile(join(checkout, "shared.txt"), "edit\n");
     let asked = false;

@@ -10,9 +10,9 @@
  *
  * The session's index, worktree and HEAD are not touched.
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { withAskpass } from "../../memory/repo.ts";
 import { runProcess, type ProcessResult } from "../../util/process.ts";
 
@@ -57,8 +57,13 @@ async function gitOk(
   env?: NodeJS.ProcessEnv,
 ): Promise<string> {
   const result = await git(root, args, env);
-  if (result.code !== 0) throw gitError(args[0]!, result);
+  if (result.code !== 0) throw gitError(commandOf(args), result);
   return result.stdout.trim();
+}
+
+/** The git command in `args`, past options such as `--literal-pathspecs`. */
+function commandOf(args: string[]): string {
+  return args.find((arg) => !arg.startsWith("-")) ?? "";
 }
 
 function gitError(command: string, result: ProcessResult): Error {
@@ -66,18 +71,63 @@ function gitError(command: string, result: ProcessResult): Error {
   return new Error(`git ${command} failed (${result.code}): ${said}`);
 }
 
+type LocalMerge = {
+  /** A commit whose history the checkout has beyond what it was cloned with. */
+  commit: string;
+  /** The side the merge was made on. */
+  into: string;
+};
+
 /**
- * The commit whose history the checkout holds beyond what it was cloned with:
- * a merge in progress, or HEAD when a local merge commit was never pushed.
- * Null for a checkout without a merge of its own, which is the usual push.
+ * The merges the checkout holds and the host may not: each one in progress,
+ * and HEAD when a local merge commit was never pushed. Both can be there, when
+ * a role committed a merge of `main` and then merged its own branch. Empty for
+ * a checkout without a merge of its own, which is the usual push.
  */
-async function locallyMerged(root: string): Promise<string | null> {
-  const inProgress = await git(root, ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
-  if (inProgress.code === 0) return inProgress.stdout.trim();
+async function localMerges(root: string): Promise<LocalMerge[]> {
+  const found: LocalMerge[] = [];
+  const file = await git(root, ["rev-parse", "--git-path", "MERGE_HEAD"]);
+  if (file.code !== 0) return found;
+  const heads = await readFile(resolve(root, file.stdout.trim()), "utf8").catch(() => "");
+  for (const commit of heads.split("\n").filter(Boolean)) {
+    found.push({ commit, into: "HEAD" });
+  }
   const merges = await git(root, [
     "rev-list", "--merges", "--max-count=1", "HEAD", "--not", "--remotes=origin",
   ]);
-  return merges.code === 0 && merges.stdout.trim() ? "HEAD" : null;
+  const last = merges.code === 0 ? merges.stdout.trim() : "";
+  if (last) found.push({ commit: "HEAD", into: `${last}^1` });
+  return found;
+}
+
+async function isAncestor(root: string, commit: string, of: string): Promise<boolean> {
+  const result = await git(root, ["merge-base", "--is-ancestor", commit, of]);
+  if (result.code > 1) throw gitError("merge-base", result);
+  return result.code === 0;
+}
+
+async function mergeBase(root: string, a: string, b: string): Promise<string | null> {
+  const result = await git(root, ["merge-base", a, b]);
+  return result.code === 0 ? result.stdout.trim() : null;
+}
+
+/**
+ * Whether a merge made on `into` belongs to `branch`. A role can push one file
+ * to another branch, and that must not bring `main` along. The checkout may be
+ * on a detached HEAD, and may lack commits it sent through the API, so either
+ * the branch name or shared work will do.
+ */
+async function madeFor(
+  input: MergePushInput,
+  into: string,
+  tip: string,
+  target: string,
+): Promise<boolean> {
+  const { root, branch } = input;
+  const current = await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+  if (current.code === 0 && current.stdout.trim() === branch) return true;
+  const shared = await mergeBase(root, into, tip);
+  return shared !== null && !(await isAncestor(root, shared, target));
 }
 
 /**
@@ -89,8 +139,8 @@ export async function pushLocalMerge(
   input: MergePushInput,
 ): Promise<MergePush | null> {
   const { root, branch } = input;
-  const source = await locallyMerged(root);
-  if (!source) return null;
+  const merges = await localMerges(root);
+  if (merges.length === 0) return null;
 
   const target = await input.targetBranch();
   const network = async (args: string[]): Promise<void> => {
@@ -109,12 +159,17 @@ export async function pushLocalMerge(
     `+refs/heads/${target}:refs/remotes/origin/${target}`,
   ]);
   const tip = await gitOk(root, ["rev-parse", `refs/remotes/origin/${branch}`]);
-  const base = await git(root, ["merge-base", source, `refs/remotes/origin/${target}`]);
-  if (base.code !== 0) return null;
-  const merged = base.stdout.trim();
-  const known = await git(root, ["merge-base", "--is-ancestor", merged, tip]);
-  if (known.code === 0) return null;
-  if (known.code !== 1) throw gitError("merge-base", known);
+  const targetRef = `refs/remotes/origin/${target}`;
+  // The newest commit of the target branch that was merged here and that
+  // `branch` lacks.
+  let merged: string | null = null;
+  for (const { commit, into } of merges) {
+    const base = await mergeBase(root, commit, targetRef);
+    if (!base || await isAncestor(root, base, tip)) continue;
+    if (!(await madeFor(input, into, tip, targetRef))) continue;
+    if (!merged || await isAncestor(root, merged, base)) merged = base;
+  }
+  if (!merged) return null;
 
   const tree = await mergedTree(input, tip, merged);
   const { name, email } = input.identity;
@@ -140,6 +195,13 @@ async function mergedTree(
   merged: string,
 ): Promise<string> {
   const { root } = input;
+  for (const path of input.paths) {
+    // `git add` would take a directory whole, ignored files such as `.env` too.
+    const entry = await lstat(join(root, path));
+    if (!entry.isFile() && !entry.isSymbolicLink()) {
+      throw new Error(`${path} is not a file. Name each file in \`paths\`.`);
+    }
+  }
   const paths = input.paths.map((path) => posix.normalize(path));
   const removals = input.removals.map((path) => posix.normalize(path));
   const merge = await git(root, [
@@ -167,8 +229,10 @@ async function mergedTree(
     const index = { GIT_INDEX_FILE: join(scratch, "index") };
     await gitOk(root, ["read-tree", tree], index);
     if (removals.length > 0) {
+      // Forced: git would compare the scratch index with the role's own files.
       await gitOk(root, [
-        "--literal-pathspecs", "rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...removals,
+        "--literal-pathspecs", "rm", "--cached", "--force", "--quiet", "--ignore-unmatch",
+        "--", ...removals,
       ], index);
     }
     if (paths.length > 0) {

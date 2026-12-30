@@ -20,6 +20,8 @@ import { local, type LocalSandboxOptions } from "@flue/runtime/node";
 const QUIET_MS = 250;
 /** A background process that keeps writing does not hold the command longer. */
 const MAX_DRAIN_MS = 3_000;
+/** The wait ends this long before the caller's time limit, which would discard the result. */
+const DEADLINE_MARGIN_MS = 100;
 /** The same limits as Flue's own shell. */
 const MAX_OUTPUT_CHARS = 64 * 1024 * 1024;
 const KILL_GRACE_MS = 2_000;
@@ -98,7 +100,13 @@ function release(child: ChildProcess): void {
 
 function runShell(
   command: string,
-  opts: { cwd: string; env: Record<string, string>; signal?: AbortSignal },
+  opts: {
+    cwd: string;
+    env: Record<string, string>;
+    signal?: AbortSignal;
+    /** When `signal` fires by itself, as a `Date.now()` time. */
+    deadline?: number;
+  },
 ): Promise<ShellResult> {
   return new Promise((resolve) => {
     const child = spawn(command, {
@@ -115,8 +123,10 @@ function runShell(
     let exited: { code: number | null } | undefined;
     let quiet: NodeJS.Timeout | undefined;
     let drain: NodeJS.Timeout | undefined;
+    let stopped = false;
 
     const onAbort = () => {
+      stopped = true;
       signalGroup(child, "SIGTERM");
       // Not cleared when the command settles: a process that ignores SIGTERM
       // must still go, also when the shell itself went at once.
@@ -128,13 +138,14 @@ function runShell(
       clearTimeout(quiet);
       clearTimeout(drain);
       opts.signal?.removeEventListener("abort", onAbort);
+      opts.signal?.removeEventListener("abort", stopWaiting);
       const lines = [stderr];
       if (truncated) {
         lines.push(`[agency] The output exceeded ${MAX_OUTPUT_CHARS} characters; the command was stopped.`);
       } else if (note) {
         lines.push(note);
       }
-      const code = exited?.code ?? (opts.signal?.aborted ? 124 : 1);
+      const code = exited?.code ?? (stopped ? 124 : 1);
       resolve({
         stdout,
         stderr: lines.filter(Boolean).join("\n"),
@@ -143,11 +154,15 @@ function runShell(
     };
     const stopWaiting = () => {
       release(child);
-      settle(opts.signal?.aborted ? undefined : BACKGROUND_NOTE);
+      settle(stopped ? undefined : BACKGROUND_NOTE);
+    };
+    const waitAtMost = (ms: number) => {
+      const left = (opts.deadline ?? Infinity) - Date.now() - DEADLINE_MARGIN_MS;
+      return setTimeout(stopWaiting, Math.max(0, Math.min(ms, left)));
     };
     const waitForQuiet = () => {
       clearTimeout(quiet);
-      quiet = setTimeout(stopWaiting, QUIET_MS);
+      quiet = waitAtMost(QUIET_MS);
     };
     const onData = (chunk: string, target: "stdout" | "stderr") => {
       if (truncated) return;
@@ -170,8 +185,14 @@ function runShell(
     });
     child.once("exit", (code) => {
       exited = { code };
+      // The command is over. From here an abort ends the wait only; what it
+      // left running is not signalled.
+      if (!stopped) {
+        opts.signal?.removeEventListener("abort", onAbort);
+        opts.signal?.addEventListener("abort", stopWaiting, { once: true });
+      }
       waitForQuiet();
-      drain = setTimeout(stopWaiting, MAX_DRAIN_MS);
+      drain = waitAtMost(MAX_DRAIN_MS);
     });
     // Every pipe is closed: nothing was left behind, so there is no wait.
     child.once("close", (code) => {
@@ -215,6 +236,7 @@ export function sessionShell(options: LocalSandboxOptions = {}): SandboxFactory 
             cwd: isAbsolute(dir) ? dir : resolvePath(cwd, dir),
             env: { ...baseEnv, ...opts?.env },
             ...(stops.length > 0 ? { signal: AbortSignal.any(stops) } : {}),
+            ...(timeoutMs === undefined ? {} : { deadline: Date.now() + timeoutMs }),
           });
           if (signal?.aborted) throw abortError(signal);
           return result;

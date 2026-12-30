@@ -80,6 +80,19 @@ describe("sessionShell", () => {
     expect(result.exitCode).toBe(3);
   });
 
+  it("keeps the result and the background process when the time limit falls in the wait", async () => {
+    // As Flue's bash tool calls it: the caller's signal carries the same limit.
+    const result = await (await shell()).exec(
+      `(while :; do echo tick; sleep 0.1; done) &\necho $! > loop.pid; echo done`,
+      { timeoutMs: 1_500, signal: AbortSignal.timeout(1_500) },
+    );
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain("done");
+    expect(result.stderr).toBe(BACKGROUND_NOTE);
+    await new Promise((done) => setTimeout(done, 500));
+    expect(alive(await pidIn("loop.pid"))).toBe(true);
+  });
+
   it("stops the command and its children at the time limit", async () => {
     const started = Date.now();
     const result = await (await shell()).exec(
