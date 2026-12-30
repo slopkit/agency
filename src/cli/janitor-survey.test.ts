@@ -150,24 +150,35 @@ describe("dispatchJanitorSurvey", () => {
     });
   });
 
-  it("prompts the day's session once its turn has ended", async () => {
-    const { client, calls } = fakeClient(daySession("idle"));
+  it.each([
+    ["running", "verified-running"],
+    ["creating", "verified-creating"],
+    ["idle", "verified-started"],
+    ["suspended", "verified-started"],
+  ])("starts nothing when the day's survey is %s", async (status, verdict) => {
+    const { client, calls } = fakeClient(daySession(status));
     const out = await dispatchJanitorSurvey({ ...base, client: client as never });
-    expect(out.action).toBe("prompt");
-    expect(calls).toContain("prompt:day");
+    expect(dispatchLine(out)).toBe(
+      `janitor-survey join id=day pruned=0 verdict=${verdict}`,
+    );
+    expect(calls).toEqual([]);
   });
 
-  it.each(["running", "creating"])(
-    "leaves a retried start to the survey already %s",
-    async (status) => {
-      const { client, calls } = fakeClient(daySession(status));
-      const out = await dispatchJanitorSurvey({ ...base, client: client as never });
-      expect(dispatchLine(out)).toBe(
-        `janitor-survey join id=day pruned=0 verdict=verified-${status}`,
-      );
-      expect(calls).toEqual([]);
-    },
-  );
+  it("replaces a day's session that failed", async () => {
+    const { client, calls } = fakeClient(daySession("failed"));
+    const out = await dispatchJanitorSurvey({ ...base, client: client as never });
+    expect(out.action).toBe("create");
+    expect(calls).toEqual(["delete:day", "create:agency-janitor-42-2026-11-09"]);
+  });
+
+  it("surveys again for a person once the day's turn has ended, not during it", async () => {
+    const ended = fakeClient(daySession("idle"));
+    await dispatchJanitorSurvey({ ...base, again: true, client: ended.client as never });
+    expect(ended.calls).toEqual(["prompt:day"]);
+    const working = fakeClient(daySession("running"));
+    await dispatchJanitorSurvey({ ...base, again: true, client: working.client as never });
+    expect(working.calls).toEqual([]);
+  });
 });
 
 describe("dispatchJanitorSurvey after a timed-out call", () => {
@@ -182,6 +193,7 @@ describe("dispatchJanitorSurvey after a timed-out call", () => {
       reads++ === 0 ? daySession("idle") : daySession("creating");
     const out = await dispatchJanitorSurvey({
       ...base,
+      again: true,
       client: client as never,
       pipeline: "17149",
     });
@@ -196,7 +208,7 @@ describe("dispatchJanitorSurvey after a timed-out call", () => {
     const { client } = fakeClient(daySession("idle"));
     client.prompt = () => Promise.reject(edgeTimeout());
     await expect(
-      dispatchJanitorSurvey({ ...base, client: client as never, pipeline: "17149" }),
+      dispatchJanitorSurvey({ ...base, again: true, client: client as never, pipeline: "17149" }),
     ).rejects.toThrow(
       /janitor-survey prompt unconfirmed session=agency-janitor-42-2026-11-09 pipeline=17149: the call answered 524 and the session reads idle, so the turn did not start/,
     );

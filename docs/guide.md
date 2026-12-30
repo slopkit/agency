@@ -80,14 +80,15 @@ The **janitor** is a parallel quality lane, not a step in that chain. It surveys
 `kit::refactor` MR: a tidy batch, or one larger move — extracting an API layer into its own module,
 package, or crate, adopting a maintained dependency in place of hand-written code, or a structural
 change whose only behavior deltas are declared (HTML nesting that renders the same, log wording) —
-and plans structural work that needs a design decision as a `kit::spec` MR it does not implement.
+or plans structural work that needs a design decision as a `kit::spec` MR it does not implement.
 Public APIs, config keys, and user-visible results stay out of its lane. A `kit::refactor` MR still
 goes through reviewer and tester; the janitor merges it at
 `status::deploy-approved` with a green pipeline, and only that lane, because the tool scopes the
 janitor's merge to `kit::refactor`. A project gets one clean-up a day: a run opens at most one MR,
-direct or planned, and a merged refactor does not start the next one. `mr_open_draft` refuses the
-janitor a second MR on the same UTC day, and a second open one in a lane (`kit::refactor`, or a planned
-`kit::spec`) on any day. The epics and tasks a merged plan splits into are other roles' work and run to
+direct or planned, and a merged refactor does not start the next one. `mr_open_draft` refuses a survey
+an MR when the janitor has already opened one that UTC day; a mention on an MR may still get its plan,
+which then counts as the day's. A lane (`kit::refactor`, or a planned `kit::spec`) holds one open MR on
+any day. The epics and tasks a merged plan splits into are other roles' work and run to
 the end. A survey that finds nothing writes one wiki note and opens no MR.
 
 Three roles are outside that MR chain and are never resolved from a label: the **steward**

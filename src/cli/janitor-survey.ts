@@ -62,6 +62,8 @@ export async function dispatchJanitorSurvey(opts: {
   projectPath: string;
   /** Optional path or area a manual run was pointed at. */
   focus?: string;
+  /** Survey again on a day whose survey has ended: a person asked for it. */
+  again?: boolean;
   /** Extra create-time env (see `janitorCreateEnv`). */
   env?: Record<string, string>;
   /** The CI pipeline that dispatched this run, named in a failure line. */
@@ -90,7 +92,7 @@ export async function dispatchJanitorSurvey(opts: {
     // code, and how an abstraction evolved, and rig treats `depth: 0` as the
     // full clone. The relay sends the same depth for janitor MR sessions.
     workdirDepth: 0,
-    joinWorking: true,
+    join: opts.again ? "working" : "ran",
     env: opts.env,
     pipeline: opts.pipeline,
     retrySleep: opts.retrySleep,
@@ -100,16 +102,19 @@ export async function dispatchJanitorSurvey(opts: {
 /**
  * One project's janitor survey; see `runGuardianDaily` for the env.
  *
- * A project gets one clean-up a day. When the janitor has already opened that
- * day's MR, a later start (a retried job, a manual survey) opens no session:
- * it could only survey for an MR `mr_open_draft` refuses. A check that fails
- * dispatches anyway, because the tool refuses on the same rule.
+ * A project gets one clean-up a day. A second start of the daily job (its retry,
+ * a replay by hand, the relay after a manual survey) leaves the day's session
+ * alone; only `again`, the manual survey job's `--again`, prompts it once more.
+ * Neither starts anything when the janitor has already opened that day's MR,
+ * since it could only survey for an MR `mr_open_draft` refuses. A check that
+ * fails dispatches anyway, because the tool refuses on the same rule.
  */
 export async function runJanitorSurvey(
   env: NodeJS.ProcessEnv,
   deps: {
     forge?: Pick<Forge, "listChangesCreatedSince">;
     client?: JanitorRuntimeClient;
+    again?: boolean;
     log?: (line: string) => void;
   } = {},
 ): Promise<string> {
@@ -130,11 +135,14 @@ export async function runJanitorSurvey(
       roleRuntimeClient("janitor", env) as unknown as JanitorRuntimeClient,
     ...run,
     focus: env.KIT_JANITOR_FOCUS,
+    again: deps.again,
     env: janitorCreateEnv(env),
   });
   return dispatchLine(result);
 }
 
 if (import.meta.main) {
-  void runDailyEntrypoint(() => runJanitorSurvey(process.env));
+  void runDailyEntrypoint(() =>
+    runJanitorSurvey(process.env, { again: process.argv.includes("--again") })
+  );
 }

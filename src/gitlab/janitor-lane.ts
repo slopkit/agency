@@ -19,8 +19,8 @@
  *     not fill this slot.
  *
  * The author is the primary answer; the branch prefix is the fallback for a
- * list response that omits the author, because `mr_open_draft` names the branch
- * `spec/janitor-<slug>`.
+ * list response that omits the author, or a project where every role posts as
+ * one account, because `mr_open_draft` names the branch `spec/janitor-<slug>`.
  *
  * Neither limit reads the epics and tasks a merged plan splits into: other
  * roles open and finish those.
@@ -31,6 +31,8 @@ import { KIT } from "./labels.ts";
 
 /** The janitor's GitLab user, read from the one identity catalog. */
 export const JANITOR_USERNAME = identityForRole("janitor")!.username;
+
+const PLAN_BRANCH_PREFIX = "spec/janitor-";
 
 /** The part of a GitLab MR the lane rules read. */
 export type JanitorLaneMr = {
@@ -58,20 +60,28 @@ export function isRefactorMr(mr: JanitorLaneMr): boolean {
   return mr.labels.includes(KIT.refactor);
 }
 
+/** The branch of a janitor plan; `mr_open_draft` adds a prefix the slug lacks. */
+export function janitorPlanBranch(slug: string): string {
+  return `${PLAN_BRANCH_PREFIX}${slug.replace(/^janitor-/, "")}`;
+}
+
+/** Whether the janitor opened this MR, as far as its author or branch says. */
+function openedByJanitor(mr: JanitorLaneMr): boolean {
+  return mr.author?.username === JANITOR_USERNAME ||
+    (mr.source_branch ?? "").startsWith(PLAN_BRANCH_PREFIX);
+}
+
 /** Whether this MR is the janitor's planned lane, not some other role's spec. */
 export function isJanitorPlanMr(mr: JanitorLaneMr): boolean {
-  if (!mr.labels.includes(KIT.spec)) return false;
-  return mr.author?.username === JANITOR_USERNAME ||
-    (mr.source_branch ?? "").startsWith("spec/janitor-");
+  return mr.labels.includes(KIT.spec) && openedByJanitor(mr);
 }
 
 /**
- * Whether the janitor opened this MR, in either lane. The author comes first
- * because the scaffolder may since have retyped a small plan to `kit::task`.
+ * Whether this MR is the janitor's, in either lane. A plan is not asked for its
+ * kind: the scaffolder may since have retyped a small one to `kit::task`.
  */
 export function isJanitorMr(mr: JanitorLaneMr): boolean {
-  return mr.author?.username === JANITOR_USERNAME ||
-    isRefactorMr(mr) || isJanitorPlanMr(mr);
+  return isRefactorMr(mr) || openedByJanitor(mr);
 }
 
 /** The open MR filling `lane`, or null when that slot is free. */

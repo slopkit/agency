@@ -51,9 +51,10 @@ earlier stages did, and `allow_failure: true`, because a `when: manual` job with
 `allow_failure: false` blocks every later stage. A person can play the same job by hand.
 
 `kit:janitor-survey` is the janitor's manual job for a person; `KIT_JANITOR_FOCUS` narrows it to a
-path or area. A project gets one clean-up a day, so either job prints `janitor-survey skipped mr=!…`
-and starts no session once the janitor has opened an MR that UTC day, and `janitor-survey join` when
-the day's survey is still working. A merged `kit::refactor` MR starts no survey. Neither job
+path or area. A project gets one clean-up a day: `kit:janitor-review` prints `janitor-survey join` and
+starts nothing when the day's survey has already run, while `kit:janitor-survey` may survey again once
+it has ended. Either prints `janitor-survey skipped mr=!…` and starts nothing once the janitor has
+opened an MR that UTC day. A merged `kit::refactor` MR starts no survey. Neither job
 writes a `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 
 `kit:indexer-review` runs the deterministic map job and then the knowledge session in that one job,

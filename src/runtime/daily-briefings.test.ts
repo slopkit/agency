@@ -57,9 +57,11 @@ describe("janitorSurveyBriefing", () => {
     expect(briefing).not.toContain("`janitor`");
   });
 
-  it("states both MR limits, the size cap, and the no-empty-MR rule", () => {
-    expect(briefing).toContain("at most one direct `kit::refactor` MR");
-    expect(briefing).toContain("at most one planned `kit::spec` MR");
+  it("states the one-MR limit, the size cap, and the no-empty-MR rule", () => {
+    expect(briefing).toContain(
+      "at most one merge request per run: a direct `kit::refactor` MR",
+    );
+    expect(briefing).toContain("or a planned `kit::spec` MR");
     expect(briefing).toContain(
       "at most three moves or roughly 300 changed lines",
     );

@@ -756,12 +756,12 @@ day; a relay that restarts after the claim does not start it again. The
 scheduler needs the database; without `FLUE_DATABASE_URL` it is off.
 
 The janitor's daily run is the only thing that starts a clean-up by itself; a
-merged `kit::refactor` starts nothing. Two checks hold it to one a day when the
-job runs again the same day, by its own retry or by hand: a start that finds
-the day's survey still working joins it instead of prompting it a second time,
-and one that finds an MR the janitor opened that day starts no session
-(`janitor-survey skipped mr=!…`). `mr_open_draft` refuses the second MR on the
-same rule (`src/gitlab/janitor-lane.ts`).
+merged `kit::refactor` starts nothing. When the job starts again the same day, by
+its own retry or by hand, it leaves the day's session alone (`janitor-survey
+join`); only a failed session is replaced. A person who wants another survey that
+day plays `kit:janitor-survey`. Neither job starts a session once the janitor has
+opened an MR that day (`janitor-survey skipped mr=!…`), and `mr_open_draft`
+refuses a survey's second one on the same rule (`src/gitlab/janitor-lane.ts`).
 
 Not yet: a project choosing a runtime other than its tenant's default
 (`runtime` in `.slopkit/config.ts` is read by the config loader, not by the

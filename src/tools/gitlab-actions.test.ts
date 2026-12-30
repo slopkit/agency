@@ -1615,6 +1615,26 @@ describe("mr_open_draft one clean-up MR a day", () => {
     expect(gitlab.createMergeRequest).not.toHaveBeenCalled();
   });
 
+  it("opens one MR when one response asks for both", async () => {
+    const gitlab = await openedToday({ iid: 21, labels: [KIT.refactor] });
+    vi.mocked(gitlab.listMergeRequestsCreatedSince).mockImplementation(async () =>
+      vi.mocked(gitlab.createMergeRequest).mock.calls.length === 0
+        ? []
+        : [{ iid: 7, labels: [KIT.refactor] }] as never
+    );
+    const tool = createOpenDraftTool(makeCtx({
+      role: "janitor",
+      mrIid: 0,
+      forge: gitLabForge(gitlab),
+    }));
+    const settled = await Promise.allSettled([
+      tool.run({ data: refactor, ...runOpts }),
+      tool.run({ data: spec, ...runOpts }),
+    ]);
+    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "rejected"]);
+    expect(gitlab.createMergeRequest).toHaveBeenCalledTimes(1);
+  });
+
   it("still opens the plan a person asked for on an MR", async () => {
     const gitlab = await openedToday({ iid: 21, labels: [KIT.refactor] });
     const tool = createOpenDraftTool(makeCtx({

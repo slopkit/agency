@@ -17,6 +17,7 @@ import { undraftTitle } from "../../gitlab/client.ts";
 import { guardianLaneHolder } from "../../gitlab/guardian-lane.ts";
 import {
   janitorMrSince,
+  janitorPlanBranch,
   openJanitorLaneMr,
   toJanitorLaneMr,
   type JanitorLane,
@@ -303,7 +304,7 @@ export type OpenDraftOutput = {
 /** What one `kind` decides when its MR opens. */
 type OpenDraftRules = {
   /** Branch name when the caller names none. */
-  branch: (slug: string) => string;
+  branch: (slug: string, role: ToolContext["role"]) => string;
   /** Files this MR commits: the caller's paths, or its plan file. */
   commitPaths: (data: OpenDraftInput) => string[];
   /** Raised when `commitPaths` is empty, naming what this kind needed. */
@@ -348,7 +349,8 @@ const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
     linkPlan: true,
   },
   spec: {
-    branch: (slug) => `spec/${slug}`,
+    branch: (slug, role) =>
+      role === "janitor" ? janitorPlanBranch(slug) : `spec/${slug}`,
     commitPaths: planPaths,
     missingPaths: PLAN_MISSING,
     commitMessage: (slug) => `spec: ${slug}`,
@@ -460,7 +462,26 @@ async function assertGuardianLaneFree(
   );
 }
 
-export async function openDraft(
+/** The janitor's last `openDraft` in this process, settled or not. */
+let janitorOpen: Promise<unknown> = Promise.resolve();
+
+/**
+ * Open an MR. The janitor's opens run one after another: Flue runs the tool
+ * calls of one response in parallel, and two that checked the day's limit
+ * together would both find it free.
+ */
+export function openDraft(
+  ctx: ToolContext,
+  data: OpenDraftInput,
+  step: StepRunner,
+): Promise<OpenDraftOutput> {
+  if (ctx.role !== "janitor") return openDraftNow(ctx, data, step);
+  const opened = janitorOpen.then(() => openDraftNow(ctx, data, step));
+  janitorOpen = opened.catch(() => {});
+  return opened;
+}
+
+async function openDraftNow(
   ctx: ToolContext,
   data: OpenDraftInput,
   step: StepRunner,
@@ -468,7 +489,7 @@ export async function openDraft(
   assertAllowed(ctx, "mr.openDraft");
   const rules = OPEN_DRAFT_RULES[data.kind];
   const root = projectRoot();
-  const branch = data.sourceBranch || rules.branch(data.slug);
+  const branch = data.sourceBranch || rules.branch(data.slug, ctx.role);
   const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
   const commitPaths = rules.commitPaths(data);
   if (commitPaths.length === 0) throw new Error(rules.missingPaths);

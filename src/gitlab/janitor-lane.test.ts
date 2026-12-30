@@ -7,6 +7,7 @@ import {
   isRefactorMr,
   JANITOR_USERNAME,
   janitorMrSince,
+  janitorPlanBranch,
   openJanitorLaneMr,
   type JanitorLaneMr,
 } from "./janitor-lane.ts";
@@ -126,6 +127,18 @@ describe("janitorMrSince", () => {
       labels: [KIT.task],
       author: { username: "bot-janitor" },
     }))).toBe(true);
+  });
+
+  it("knows its plan by the branch where every role posts as one account", () => {
+    for (const label of [KIT.spec, KIT.task]) {
+      expect(isJanitorMr(mr({
+        iid: 9,
+        labels: [label],
+        author: { username: "group_12_bot_agency" },
+        source_branch: janitorPlanBranch("one-reader"),
+      }))).toBe(true);
+    }
+    expect(janitorPlanBranch("janitor-one-reader")).toBe("spec/janitor-one-reader");
   });
 
   it("ignores the epics and tasks a merged plan split into", async () => {

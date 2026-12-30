@@ -276,8 +276,8 @@ kit:guardian-review:
   allow_failure: true
 
 # Daily janitor review: the quality pass. Set KIT_JANITOR_FOCUS on a manual
-# play to point it at a path or area. A project gets one clean-up a day: once
-# the janitor has opened that day's MR, a second play starts no session.
+# play to point it at a path or area. A project gets one clean-up a day, so a
+# second play on the same day starts nothing.
 kit:janitor-review:
   extends: .kit_node
   stage: maintenance
@@ -303,14 +303,15 @@ kit:janitor-review:
 # Manual janitor survey. A `when: manual` job with `allow_failure: false`
 # blocks every later stage of the pipeline, so this one is allow_failure true:
 # a human asks for a survey, and a failed click must not stop a main deploy.
-# Set KIT_JANITOR_FOCUS to point it at a path or area.
+# Set KIT_JANITOR_FOCUS to point it at a path or area. `--again` surveys once
+# more on a day whose survey ended without an MR.
 kit:janitor-survey:
   extends: .kit_node
   stage: sync
   tags:
     - nix
   script:
-    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts"
+    - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/janitor-survey.ts" --again
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
       when: manual

@@ -5,8 +5,9 @@
  * Every daily role does the same thing to the supervisor: find this run's
  * session by name, prune that role's runs older than a week, prompt the session
  * when it is still live, and otherwise replace it. The scope differs (per
- * project or per instance), the prompt and `work.context` differ, and nothing
- * else does — so the order of the calls is written once here.
+ * project or per instance), the prompt and `work.context` differ, and a lane may
+ * leave a run already there alone (`join`); nothing else differs, so the order
+ * of the calls is written once here.
  *
  * Only reads are retried. A prune and a `getByName` are idempotent; `prompt` and
  * `create` are not, and a double-create in a nightly job would be new behaviour
@@ -38,7 +39,7 @@ import {
   withDispatchRetry,
   type DispatchRetryOpts,
 } from "./dispatch-retry.ts";
-import { isLiveStatus, isWorkingStatus } from "./session.ts";
+import { isLiveStatus, isResumableStatus, isWorkingStatus } from "./session.ts";
 
 /** A supervisor session, as much of it as daily dispatch reads. */
 export type DailySessionRef = {
@@ -74,7 +75,8 @@ const KEEP_DAYS = 7;
  * What the dispatch knows about the turn when it returns.
  *
  * `accepted` is the supervisor answering the call itself. Every `verified-*` is
- * a read taken after the call threw, and says what the runtime answered about
+ * a read of the session, taken after the call threw or, for `join`, in place of
+ * a call, and says what the runtime answered about
  * the session: the turn is running (`running`, `creating`), or the session came
  * up (`started`). It is a verdict about the turn starting, never about the work
  * the turn produces.
@@ -88,7 +90,7 @@ export type DispatchVerdict =
 export type DailySessionResult = {
   /** Retry-log prefix and the summary's own prefix, e.g. `guardian-daily`. */
   label: string;
-  /** `join` is a run left to the turn already working on it. */
+  /** `join` sent nothing: the day's run was already there (`join` below). */
   action: "create" | "prompt" | "join";
   id: string;
   pruned: number;
@@ -224,11 +226,14 @@ export type DailySessionDispatch = {
   /** Extra env merged into the session service (Rig create-env support). */
   env?: Record<string, string>;
   /**
-   * Send no prompt to a session whose turn is still running. The prompt would
-   * queue the whole job a second time behind it, which is what a CI retry after
-   * a create that did land used to do.
+   * When to leave this run's session alone instead of prompting or replacing it.
+   *
+   * `working`: its turn is still running, and a prompt would queue the whole job
+   * a second time behind it. `ran`: it exists at all, finished and parked runs
+   * included, so the job runs once a day. A failed session is replaced either
+   * way. Absent prompts any live session.
    */
-  joinWorking?: boolean;
+  join?: "working" | "ran";
   /** The CI pipeline that dispatched this run, named in a failure line. */
   pipeline?: string;
   /**
@@ -418,12 +423,14 @@ export async function dispatchDailySession(
 
   const base = { label: opts.label, pruned: old.length };
 
-  if (existing && opts.joinWorking && isWorkingStatus(existing.status)) {
+  if (existing && opts.join && joins(opts.join, existing.status)) {
     return {
       ...base,
       action: "join",
       id: existing.id,
-      verdict: workingVerdict(existing.status),
+      verdict: isWorkingStatus(existing.status)
+        ? workingVerdict(existing.status)
+        : "verified-started",
     };
   }
   if (existing && isLiveStatus(existing.status)) {
@@ -568,6 +575,11 @@ async function readBackAfterFailure(
     );
   }
   return { answered, session };
+}
+
+function joins(join: "working" | "ran", status: string): boolean {
+  return isWorkingStatus(status) ||
+    (join === "ran" && (isLiveStatus(status) || isResumableStatus(status)));
 }
 
 /** The verdict for a session read back with its turn in flight. */

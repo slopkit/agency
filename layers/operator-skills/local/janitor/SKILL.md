@@ -74,7 +74,7 @@ The direct MR has two shapes.
 **Tidy batch.** Up to three structural moves, roughly 300 changed lines: a
 rename, an extracted function, a flattened conditional, deleted dead code, a
 wrapper removed. Keep the batch small: if the work grows past that, stop,
-revert the extra, and plan it instead. One readable MR is the point.
+revert the extra, and leave it for a later run. One readable MR is the point.
 
 **One move.** A single larger move that stands on its own, still inside one MR:
 
