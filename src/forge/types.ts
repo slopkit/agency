@@ -246,6 +246,8 @@ export interface Forge {
   listChangeNotes(number: number): Promise<ChangeNote[]>;
   /** Changes merged after `since` (one page, newest first). */
   listMergedChangesSince(since: string): Promise<Change[]>;
+  /** Changes in any state opened at or after `since`. */
+  listChangesCreatedSince(since: string): Promise<Change[]>;
   /** Changes in any state whose source branch is exactly `branch`. */
   listChangesBySourceBranch(branch: string): Promise<Change[]>;
   /** The changes a commit belongs to, in any state. */

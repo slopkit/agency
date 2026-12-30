@@ -20,7 +20,7 @@ The first section is the exception in kind: it is not a scheduled job but the de
 | `indexer-review` | played by the relay daily (`indexer`) | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's knowledge base: the code map, then the session that mines and retires entries |
 | `indexer-map` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | a forced rebuild of the code map, without a session |
 | `indexer-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand knowledge pass without a map rebuild; optional, so it never blocks the pipeline |
-| `janitor-review` | played by the relay daily (`janitor`) | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR and/or one planned spec |
+| `janitor-review` | played by the relay daily (`janitor`) | `templates/gitlab-ci/agentic.yml`, `stage: sync` | the project's refactoring backlog, one direct MR or one planned spec |
 | `janitor-survey` | manual on `main` | `templates/gitlab-ci/agentic.yml`, `stage: sync` | an on-demand quality pass; optional, so it never blocks the pipeline |
 | `agency-layer-npm` | MR or `main` push that touches `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a stale `npmDepsHash` |
 | `agency-devenv-layers` | the same gate: `layers/`, `agents/`, `flake.*` or `package-lock.json` | `flake-checks` | a dev-shell image with no `nix` engine, a missing package registry, or a role on the wrong side of the `devenv` layer |
@@ -51,8 +51,10 @@ earlier stages did, and `allow_failure: true`, because a `when: manual` job with
 `allow_failure: false` blocks every later stage. A person can play the same job by hand.
 
 `kit:janitor-survey` is the janitor's manual job for a person; `KIT_JANITOR_FOCUS` narrows it to a
-path or area. A merged `kit::refactor` MR also starts a survey from the relay's merge webhook, so the
-daily run is the fallback for the case where a refactor or a janitor plan is already open. Neither
+path or area. A project gets one clean-up a day: `kit:janitor-review` prints `janitor-survey join` and
+starts nothing when the day's survey has already run, while `kit:janitor-survey` may survey again once
+it has ended. Either prints `janitor-survey skipped mr=!…` and starts nothing once the janitor has
+opened an MR that UTC day. A merged `kit::refactor` MR starts no survey. Neither job
 writes a `status::*` label outside a `kit::refactor` MR, and neither merges a non-refactor MR.
 
 `kit:indexer-review` runs the deterministic map job and then the knowledge session in that one job,

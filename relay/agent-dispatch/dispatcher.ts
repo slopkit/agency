@@ -90,14 +90,11 @@ export async function dispatchAgentEvent(
     if (event.action === "merge") {
       return await handleMergeEvent(event, {
         projectId: input.projectId,
-        projectPath: input.projectPath,
-        gitlabUrl: input.gitlabUrl,
         apiToken: input.apiToken,
         dispatchDeps: input.dispatchDeps,
         readMr: input.readMr,
         writeMrLabels: input.writeMrLabels,
         closeIssueLane: input.closeIssueLane,
-        readOpenJanitorMrs: input.readOpenJanitorMrs,
         env: input.env,
         run,
       });

@@ -327,15 +327,13 @@ Quality pass in two lanes: direct refactors and planned structural work.
   `devenv` layer ships `nix` as well as the CLI, so the dev shell works even
   when the runtime injects no nix, and its sandbox reaches the npm, crates.io,
   Go, and PyPI registries so a dependency adoption can actually install.
-- **Prompt emphasis:** survey (manual, the daily cron, or the sweep a merged
-  `kit::refactor` starts) enters the project's own dev shell first, reads its
-  rules and checks, ranks the smells, and opens at most one direct
-  `kit::refactor` MR and at most one planned `kit::spec` MR it does not
-  implement. The project carries at most one open `kit::refactor` MR and at
-  most one planned `kit::spec` MR, and `mr_open_draft` refuses a second. While
-  a lane is occupied no survey opens anything there, so a refactor merge that
-  finds the lane full starts no sweep and the daily cron is the fallback —
-  refused in turn if the lane is still full. The direct MR is either a tidy
+- **Prompt emphasis:** survey (the daily run, or a manual one) enters the
+  project's own dev shell first, reads its rules and checks, ranks the smells,
+  and opens at most one MR: a direct `kit::refactor`, or a planned `kit::spec`
+  it does not implement. A project gets one clean-up a day and a merged refactor
+  starts none, so `mr_open_draft` refuses a survey's second MR of the day. The
+  project also carries at most one open `kit::refactor` MR and at most one
+  planned `kit::spec` MR, and the tool refuses a second in either lane. The direct MR is either a tidy
   batch (three moves or ~300 lines) or one larger move on a seam that already
   exists: an API layer extracted into its own module/package/crate, one
   maintained dependency adopted in place of hand-written code (lockfile
@@ -526,10 +524,7 @@ text the session already has instead of paraphrasing it.
 | `kit:indexer-review` (daily cron) | "Knowledge-base run for `<project>` on `<date>`", then the briefing | Indexer |
 
 The janitor's briefing carries the optional focus of a manual run, because the
-focus is part of the job rather than of the framing. The relay's post-merge
-sweep uses the same dispatcher and appends one note naming the merged MR and the
-`git fetch origin` / checkout step, so a session that started on this morning's
-clone surveys the merged tree.
+focus is part of the job rather than of the framing.
 
 `kit:documenter-sweep` (daily) and `kit:documenter-sweep-now` (manual job) are
 the one daily lane that runs on that dispatcher without a briefing: their turn

@@ -30,6 +30,11 @@ describe("janitor CI rules", () => {
     expect(manual).not.toContain("when: always");
   });
 
+  it("surveys again only from the manual job", () => {
+    expect(manual).toContain('janitor-survey.ts" --again');
+    expect(daily).not.toContain('janitor-survey.ts" --again');
+  });
+
   it("runs on any Nix runner and calls the dispatcher", () => {
     for (const job of [daily, manual]) {
       expect(job).toContain("- nix");

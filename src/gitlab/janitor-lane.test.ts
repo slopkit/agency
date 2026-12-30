@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { KIT } from "./labels.ts";
+import type { Change } from "../forge/types.ts";
 import {
+  isJanitorMr,
   isJanitorPlanMr,
   isRefactorMr,
   JANITOR_USERNAME,
+  janitorMrSince,
+  janitorPlanBranch,
   openJanitorLaneMr,
-  openJanitorPlanMr,
-  openRefactorMr,
   type JanitorLaneMr,
 } from "./janitor-lane.ts";
 
@@ -63,14 +65,97 @@ describe("janitor lane", () => {
         author: { username: "bot-janitor" },
       }),
     ];
-    expect(openRefactorMr(open)?.iid).toBe(5);
-    expect(openJanitorPlanMr(open)?.iid).toBe(6);
     expect(openJanitorLaneMr("refactor", open)?.iid).toBe(5);
     expect(openJanitorLaneMr("plan", open)?.iid).toBe(6);
   });
 
   it("answers null for an empty lane", () => {
-    expect(openRefactorMr([])).toBeNull();
-    expect(openJanitorPlanMr([])).toBeNull();
+    expect(openJanitorLaneMr("refactor", [])).toBeNull();
+    expect(openJanitorLaneMr("plan", [])).toBeNull();
+  });
+});
+
+describe("janitorMrSince", () => {
+  function change(partial: Partial<Change> & Pick<Change, "number">): Change {
+    return {
+      id: partial.number,
+      title: "t",
+      description: null,
+      state: "open",
+      labels: [],
+      draft: false,
+      url: "",
+      sourceBranch: "feature/x",
+      targetBranch: "main",
+      ...partial,
+    };
+  }
+  const opened = (...changes: Change[]) => {
+    const asked: string[] = [];
+    return {
+      asked,
+      forge: {
+        listChangesCreatedSince: async (since: string) => {
+          asked.push(since);
+          return changes;
+        },
+      },
+    };
+  };
+
+  it("asks from the start of the UTC day", async () => {
+    const { forge, asked } = opened();
+    expect(await janitorMrSince(forge, "2026-12-30")).toBeNull();
+    expect(asked).toEqual(["2026-12-30T00:00:00Z"]);
+  });
+
+  it("finds the day's MR after it merged, whichever lane it was", async () => {
+    for (const label of [KIT.refactor, KIT.spec]) {
+      const { forge } = opened(change({
+        number: 8,
+        state: "merged",
+        labels: [label],
+        author: { username: "bot-janitor" },
+      }));
+      expect((await janitorMrSince(forge, "2026-12-30"))?.iid).toBe(8);
+    }
+  });
+
+  it("finds a plan the scaffolder retyped to a task", () => {
+    expect(isJanitorMr(mr({
+      iid: 9,
+      labels: [KIT.task],
+      author: { username: "bot-janitor" },
+    }))).toBe(true);
+  });
+
+  it("knows its plan by the branch where every role posts as one account", () => {
+    for (const label of [KIT.spec, KIT.task]) {
+      expect(isJanitorMr(mr({
+        iid: 9,
+        labels: [label],
+        author: { username: "group_12_bot_agency" },
+        source_branch: janitorPlanBranch("one-reader"),
+      }))).toBe(true);
+    }
+    expect(janitorPlanBranch("janitor-one-reader")).toBe("spec/janitor-one-reader");
+  });
+
+  it("ignores the epics and tasks a merged plan split into", async () => {
+    const { forge } = opened(
+      change({
+        number: 10,
+        labels: [KIT.epic],
+        author: { username: "bot-scaffolder" },
+        sourceBranch: "plan/epic/janitor-one-reader",
+      }),
+      change({
+        number: 11,
+        labels: [KIT.task],
+        author: { username: "bot-scaffolder" },
+        sourceBranch: "plan/one-reader",
+      }),
+    );
+    expect(await janitorMrSince(forge, "2026-12-30")).toBeNull();
   });
 });

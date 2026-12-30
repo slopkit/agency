@@ -23,6 +23,7 @@ export function toolContextFromEnv(
     projectPath?: string;
     mrIid?: number;
     commitSha?: string;
+    runDate?: string;
   },
 ): ToolContext {
   const projectId = opts?.projectId || process.env.CI_PROJECT_ID ||
@@ -47,6 +48,7 @@ export function toolContextFromEnv(
     ...(opts?.commitSha || process.env.KIT_COMMIT_SHA
       ? { commitSha: opts?.commitSha || process.env.KIT_COMMIT_SHA }
       : {}),
+    ...(opts?.runDate ? { runDate: opts.runDate } : {}),
     forge,
     getCurrentLabels: async () => {
       if (!token || !projectId || !mrIid) return [];

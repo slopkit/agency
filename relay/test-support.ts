@@ -9,7 +9,6 @@ import {
   createRelayObservability,
   setRelayObservability,
 } from "./observability.ts";
-import { resetJanitorSweeps } from "./server.ts";
 
 export function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -196,5 +195,4 @@ export function mockReqRes(
  */
 export function resetRelayState(): void {
   setRelayObservability(createRelayObservability({ persisted: null }));
-  resetJanitorSweeps();
 }

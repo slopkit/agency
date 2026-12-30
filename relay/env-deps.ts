@@ -18,7 +18,7 @@
  * per-handler singletons it owns: `ensureWebhookOnce` and the webhook-check
  * TTL stay in `relay/server.ts`, which is wiring only. The event handlers and
  * their helpers live under `relay/agent-dispatch/`: `merge.ts` owns the merge
- * side effects and the janitor sweep, `wipe.ts` the wipe work close and merge
+ * side effects, `wipe.ts` the wipe work close and merge
  * deliver, `reopen.ts` the cold-start mark. Nothing here may import that
  * module.
  */
@@ -60,15 +60,12 @@ import { envTokenProvider } from "../src/tenants/env-tenant.ts";
 import { preflightIdentities } from "../src/tenants/identities.ts";
 import { withRoleMarker } from "../src/forge/note-role.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
-import { KIT } from "../src/gitlab/labels.ts";
-import { toJanitorLaneMr } from "../src/gitlab/janitor-lane.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type {
   AgentWork,
   ReadMrFn,
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
-  ReadOpenJanitorMrsFn,
   ReadProjectPathFn,
   WriteMrLabelsFn,
 } from "../src/relay/types.ts";
@@ -579,17 +576,6 @@ export async function defaultReadMrPipelines(
 ): ReturnType<ReadMrPipelinesFn> {
   return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listCiRuns(opts.mrIid);
-}
-
-export async function defaultReadOpenJanitorMrs(
-  opts: Parameters<ReadOpenJanitorMrsFn>[0] & {
-    /** The handler's env: which forge and host; the process env when absent. */
-    env?: NodeJS.ProcessEnv;
-  },
-): ReturnType<ReadOpenJanitorMrsFn> {
-  const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
-    .listOpenChangesByLabels([KIT.refactor, KIT.spec]);
-  return changes.map(toJanitorLaneMr);
 }
 
 export async function defaultPreflight(

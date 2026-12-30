@@ -1,13 +1,17 @@
 /**
- * The janitor's two open-work slots: one `kit::refactor` MR and one planned
- * `kit::spec` MR.
+ * The janitor's limits: one MR a day, and one open MR per lane.
  *
- * The janitor surveys and then opens its work, so two runs can overlap — the
- * daily cron, a manual survey, a mention, or the relay's post-merge sweep. Left
- * alone, every one of them would open its own MR and the project would carry a
- * queue of refactors that nobody asked to review. The rule is therefore one
- * open MR per lane, decided from the open list itself rather than from what a
- * prompt remembers:
+ * The janitor surveys and then opens its work, so runs can overlap or repeat —
+ * the daily job, its CI retry, a manual survey, a mention. Left alone, every
+ * one of them would open its own MR and the project would carry a queue of
+ * refactors that nobody asked to review. Both limits are therefore decided from
+ * the MRs themselves rather than from what a prompt remembers.
+ *
+ * A clean-up run opens one MR, direct or planned, and a project gets one
+ * clean-up a day: `janitorMrSince` finds the janitor's MR of the day in any
+ * state, so one that already merged still ends the day.
+ *
+ * The lanes hold one open MR each:
  *
  *   - a `kit::refactor` MR is the direct lane (only the janitor opens one);
  *   - a `kit::spec` MR opened by the janitor is the planned lane. Specs from the
@@ -15,15 +19,20 @@
  *     not fill this slot.
  *
  * The author is the primary answer; the branch prefix is the fallback for a
- * list response that omits the author, because `mr_open_draft` names the branch
- * `spec/janitor-<slug>`.
+ * list response that omits the author, or a project where every role posts as
+ * one account, because `mr_open_draft` names the branch `spec/janitor-<slug>`.
+ *
+ * Neither limit reads the epics and tasks a merged plan splits into: other
+ * roles open and finish those.
  */
 import { identityForRole } from "../agents/identities.ts";
-import type { Change } from "../forge/types.ts";
+import type { Change, Forge } from "../forge/types.ts";
 import { KIT } from "./labels.ts";
 
 /** The janitor's GitLab user, read from the one identity catalog. */
 export const JANITOR_USERNAME = identityForRole("janitor")!.username;
+
+const PLAN_BRANCH_PREFIX = "spec/janitor-";
 
 /** The part of a GitLab MR the lane rules read. */
 export type JanitorLaneMr = {
@@ -51,25 +60,28 @@ export function isRefactorMr(mr: JanitorLaneMr): boolean {
   return mr.labels.includes(KIT.refactor);
 }
 
+/** The branch of a janitor plan; `mr_open_draft` adds a prefix the slug lacks. */
+export function janitorPlanBranch(slug: string): string {
+  return `${PLAN_BRANCH_PREFIX}${slug.replace(/^janitor-/, "")}`;
+}
+
+/** Whether the janitor opened this MR, as far as its author or branch says. */
+function openedByJanitor(mr: JanitorLaneMr): boolean {
+  return mr.author?.username === JANITOR_USERNAME ||
+    (mr.source_branch ?? "").startsWith(PLAN_BRANCH_PREFIX);
+}
+
 /** Whether this MR is the janitor's planned lane, not some other role's spec. */
 export function isJanitorPlanMr(mr: JanitorLaneMr): boolean {
-  if (!mr.labels.includes(KIT.spec)) return false;
-  return mr.author?.username === JANITOR_USERNAME ||
-    (mr.source_branch ?? "").startsWith("spec/janitor-");
+  return mr.labels.includes(KIT.spec) && openedByJanitor(mr);
 }
 
-/** The open refactor, or null when the direct lane is free. */
-export function openRefactorMr(
-  mrs: readonly JanitorLaneMr[],
-): JanitorLaneMr | null {
-  return mrs.find(isRefactorMr) ?? null;
-}
-
-/** The open janitor plan, or null when the planned lane is free. */
-export function openJanitorPlanMr(
-  mrs: readonly JanitorLaneMr[],
-): JanitorLaneMr | null {
-  return mrs.find(isJanitorPlanMr) ?? null;
+/**
+ * Whether this MR is the janitor's, in either lane. A plan is not asked for its
+ * kind: the scaffolder may since have retyped a small one to `kit::task`.
+ */
+export function isJanitorMr(mr: JanitorLaneMr): boolean {
+  return isRefactorMr(mr) || openedByJanitor(mr);
 }
 
 /** The open MR filling `lane`, or null when that slot is free. */
@@ -77,5 +89,17 @@ export function openJanitorLaneMr(
   lane: JanitorLane,
   mrs: readonly JanitorLaneMr[],
 ): JanitorLaneMr | null {
-  return lane === "refactor" ? openRefactorMr(mrs) : openJanitorPlanMr(mrs);
+  return mrs.find(lane === "refactor" ? isRefactorMr : isJanitorPlanMr) ?? null;
+}
+
+/**
+ * The MR the janitor opened on `day` (`YYYY-MM-DD`, UTC) or later, in any
+ * state, or null when it has opened none.
+ */
+export async function janitorMrSince(
+  forge: Pick<Forge, "listChangesCreatedSince">,
+  day: string,
+): Promise<JanitorLaneMr | null> {
+  const opened = await forge.listChangesCreatedSince(`${day}T00:00:00Z`);
+  return opened.map(toJanitorLaneMr).find(isJanitorMr) ?? null;
 }

@@ -16,6 +16,8 @@ import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { guardianLaneHolder } from "../../gitlab/guardian-lane.ts";
 import {
+  janitorMrSince,
+  janitorPlanBranch,
   openJanitorLaneMr,
   toJanitorLaneMr,
   type JanitorLane,
@@ -33,6 +35,7 @@ import {
   parseFrontmatter,
   serializeFrontmatter,
 } from "../../sync/frontmatter.ts";
+import { utcDay } from "../../util/day.ts";
 import { assertAllowed } from "./acl.ts";
 import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
@@ -301,7 +304,7 @@ export type OpenDraftOutput = {
 /** What one `kind` decides when its MR opens. */
 type OpenDraftRules = {
   /** Branch name when the caller names none. */
-  branch: (slug: string) => string;
+  branch: (slug: string, role: ToolContext["role"]) => string;
   /** Files this MR commits: the caller's paths, or its plan file. */
   commitPaths: (data: OpenDraftInput) => string[];
   /** Raised when `commitPaths` is empty, naming what this kind needed. */
@@ -346,7 +349,8 @@ const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
     linkPlan: true,
   },
   spec: {
-    branch: (slug) => `spec/${slug}`,
+    branch: (slug, role) =>
+      role === "janitor" ? janitorPlanBranch(slug) : `spec/${slug}`,
     commitPaths: planPaths,
     missingPaths: PLAN_MISSING,
     commitMessage: (slug) => `spec: ${slug}`,
@@ -391,9 +395,7 @@ const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
  * kind.
  *
  * The error is the instruction: a run that cannot open its MR must say what is
- * already waiting instead of inventing a second slot. The relay's post-merge
- * sweep reads the same rule from `src/gitlab/janitor-lane.ts`, so the gate and
- * the refusal cannot drift.
+ * already waiting instead of inventing a second slot.
  */
 async function assertJanitorLaneFree(
   ctx: ToolContext,
@@ -414,6 +416,27 @@ async function assertJanitorLaneFree(
   throw new Error(
     `an open ${label} MR (!${holder.iid}) already fills the janitor's ${lane} lane; ` +
       `only one is open at a time — leave that lane to its MR`,
+  );
+}
+
+/**
+ * Refuse a clean-up run's second MR of the day, whatever its kind.
+ *
+ * A run opens one MR, direct or planned, and a project gets one run a day. The
+ * lane check cannot hold that: the two lanes are separate, and a refactor that
+ * merged leaves its lane free again. `runDate` is the day the run started, so a
+ * run that passes midnight still finds its own MR.
+ *
+ * Only a run with no MR of its own is scoped. A person who mentions the janitor
+ * on an MR may still get the plan they asked for.
+ */
+async function assertJanitorRunHasNoMr(ctx: ToolContext): Promise<void> {
+  if (ctx.role !== "janitor" || ctx.mrIid > 0) return;
+  const opened = await janitorMrSince(ctx.forge, ctx.runDate ?? utcDay());
+  if (!opened) return;
+  throw new Error(
+    `the janitor already opened !${opened.iid} today; a project gets one ` +
+      `clean-up MR a day, direct or planned — finish the run without another`,
   );
 }
 
@@ -439,7 +462,26 @@ async function assertGuardianLaneFree(
   );
 }
 
-export async function openDraft(
+/** The janitor's last `openDraft` in this process, settled or not. */
+let janitorOpen: Promise<unknown> = Promise.resolve();
+
+/**
+ * Open an MR. The janitor's opens run one after another: Flue runs the tool
+ * calls of one response in parallel, and two that checked the day's limit
+ * together would both find it free.
+ */
+export function openDraft(
+  ctx: ToolContext,
+  data: OpenDraftInput,
+  step: StepRunner,
+): Promise<OpenDraftOutput> {
+  if (ctx.role !== "janitor") return openDraftNow(ctx, data, step);
+  const opened = janitorOpen.then(() => openDraftNow(ctx, data, step));
+  janitorOpen = opened.catch(() => {});
+  return opened;
+}
+
+async function openDraftNow(
   ctx: ToolContext,
   data: OpenDraftInput,
   step: StepRunner,
@@ -447,12 +489,13 @@ export async function openDraft(
   assertAllowed(ctx, "mr.openDraft");
   const rules = OPEN_DRAFT_RULES[data.kind];
   const root = projectRoot();
-  const branch = data.sourceBranch || rules.branch(data.slug);
+  const branch = data.sourceBranch || rules.branch(data.slug, ctx.role);
   const defaultBranch = process.env.CI_DEFAULT_BRANCH || "main";
   const commitPaths = rules.commitPaths(data);
   if (commitPaths.length === 0) throw new Error(rules.missingPaths);
 
   await assertJanitorLaneFree(ctx, data.kind);
+  await assertJanitorRunHasNoMr(ctx);
   await assertGuardianLaneFree(ctx, data.kind, defaultBranch);
 
   await step.do("create-branch", async () => {

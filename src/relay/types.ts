@@ -1,5 +1,4 @@
 import type { RedrivePreflight } from "../agent-ci/preflight.ts";
-import type { JanitorLaneMr } from "../gitlab/janitor-lane.ts";
 import type { LaneLabelEvent } from "../integration/unstarted-lanes.ts";
 import type { KitRole } from "../roles.ts";
 import type { IssueLaneOutcome } from "./forge-lane.ts";
@@ -140,12 +139,6 @@ export type CloseIssueLaneFn = (opts: {
   issueNumber: number;
   changeNumber: number;
 }) => Promise<"closed" | "already-closed">;
-
-/** The open `kit::refactor` / `kit::spec` MRs, for the janitor merge sweep. */
-export type ReadOpenJanitorMrsFn = (opts: {
-  projectId: string;
-  token: string;
-}) => Promise<JanitorLaneMr[]>;
 
 /** Mark the merge request so its next session reads the tree afresh. */
 export type MarkColdStartHintFn = (

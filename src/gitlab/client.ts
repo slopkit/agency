@@ -911,6 +911,16 @@ export class GitLabClient {
     return batch.map(withLabels);
   }
 
+  /** Merge requests in any state created at or after `since`, all pages. */
+  async listMergeRequestsCreatedSince(since: string): Promise<GitLabMr[]> {
+    const { items } = await this.pages<GitLabMr>(
+      `/merge_requests?state=all` +
+        `&created_after=${encodeURIComponent(since)}&per_page=100`,
+      { error: "list MRs by creation date" },
+    );
+    return items.map(withLabels);
+  }
+
   /**
    * Open merge requests carrying **any** of `labels`, all pages.
    *

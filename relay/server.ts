@@ -17,7 +17,6 @@ import type {
   ReadMrFn,
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
-  ReadOpenJanitorMrsFn,
   ReadProjectPathFn,
   WriteMrLabelsFn,
 } from "../src/relay/types.ts";
@@ -74,7 +73,6 @@ import {
   defaultReadMr,
   defaultReadMrLabelEvents,
   defaultReadMrPipelines,
-  defaultReadOpenJanitorMrs,
   defaultReadProjectPath,
   defaultReadSubscriptions,
   defaultRecordSession,
@@ -260,12 +258,6 @@ export type RelayDeps = {
    * no pipeline fact rather than with a guess.
    */
   readMrPipelines?: ReadMrPipelinesFn;
-  /**
-   * Open `kit::refactor` / `kit::spec` MRs, for the janitor's post-merge sweep.
-   * The default reads GitLab; tests inject the list so no handler test reaches
-   * the network.
-   */
-  readOpenJanitorMrs?: ReadOpenJanitorMrsFn;
   /**
    * Prompt the operator's conversation session. Resolves `false` when the
    * session does not exist, so the relay only logs the skip.
@@ -460,7 +452,6 @@ function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDe
     writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
     readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
     readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
-    readOpenJanitorMrs: (opts) => defaultReadOpenJanitorMrs({ ...opts, env }),
     ...deps,
   };
 }
@@ -767,9 +758,6 @@ export function createRelayHandler(
         ...(deps.readMrPipelines
           ? { readMrPipelines: deps.readMrPipelines }
           : {}),
-        ...(deps.readOpenJanitorMrs
-          ? { readOpenJanitorMrs: deps.readOpenJanitorMrs }
-          : {}),
         env,
         subscriptionLine,
         defaultBranch,
@@ -818,9 +806,6 @@ export function createRelayHandler(
     }
   };
 }
-
-/** Test helper: forget which merges already started a sweep. */
-export { resetJanitorSweeps } from "./agent-dispatch/merge.ts";
 
 type RelayHandler = ReturnType<typeof createRelayHandler>;
 

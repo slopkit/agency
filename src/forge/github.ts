@@ -62,6 +62,7 @@ export type GitHubPull = {
   title: string;
   body?: string | null;
   state: "open" | "closed";
+  created_at?: string;
   merged_at?: string | null;
   merged?: boolean;
   draft?: boolean;
@@ -433,6 +434,16 @@ export class GitHubForge implements Forge {
     );
     return page
       .filter((pr) => pr.merged_at && pr.merged_at > since)
+      .map(changeFromGitHub);
+  }
+
+  /** GitHub has no creation filter, so this reads the newest page of 100. */
+  async listChangesCreatedSince(since: string): Promise<Change[]> {
+    const page = await this.get<GitHubPull[]>(
+      "/pulls?state=all&sort=created&direction=desc&per_page=100",
+    );
+    return page
+      .filter((pr) => pr.created_at && pr.created_at >= since)
       .map(changeFromGitHub);
   }
 
