@@ -52,7 +52,6 @@ export type VerifyContext = {
     unavailable?: boolean;
   }>;
   timeoutMs?: number;
-  /** A check that finds nothing is not a pass when the repository is absent. */
   maxDetail?: number;
 };
 

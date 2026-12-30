@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "../src/errors.ts";
+import { sleep } from "../src/util/timeout.ts";
 import { LABEL_CATALOG, STATUS, isStatusLabel } from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
@@ -201,10 +202,6 @@ function run(
     });
     child.on("close", (code) => resolve({ ok: code === 0, out }));
   });
-}
-
-async function sleep(ms: number) {
-  await new Promise((r) => setTimeout(r, ms));
 }
 
 /**

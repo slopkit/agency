@@ -87,7 +87,6 @@ export function startLspClient(opts: {
   command: string;
   args?: string[];
   rootPath: string;
-  /** Seconds to wait for `initialize`; a cold rust-analyzer is slow. */
   initTimeoutMs?: number;
 }): LspClient {
   const child = spawn(opts.command, opts.args ?? [], {

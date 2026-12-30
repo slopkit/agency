@@ -50,18 +50,18 @@ describe("pickToken", () => {
   });
 });
 
-describe("ensurePat fails closed", () => {
-  const identity = {
-    role: "scaffolder",
-    username: "bot-scaffolder",
-    name: "Richard (scaffolder)",
-    email: "bot-scaffolder@slopkit.dev",
-    avatarPath: "",
-    avatar: "",
-    tokenVar: "KIT_TOKEN_SCAFFOLDER",
-    micah: {},
-  } as unknown as AgentIdentity;
+const identity = {
+  role: "scaffolder",
+  username: "bot-scaffolder",
+  name: "Richard (scaffolder)",
+  email: "bot-scaffolder@slopkit.dev",
+  avatarPath: "",
+  avatar: "",
+  tokenVar: "KIT_TOKEN_SCAFFOLDER",
+  micah: {},
+} as unknown as AgentIdentity;
 
+describe("ensurePat fails closed", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -143,17 +143,6 @@ describe("ensureUser renames an existing legacy identity", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
-
-  const identity = {
-    role: "scaffolder",
-    username: "bot-scaffolder",
-    name: "Richard (scaffolder)",
-    email: "bot-scaffolder@slopkit.dev",
-    avatarPath: "",
-    avatar: "",
-    tokenVar: "KIT_TOKEN_SCAFFOLDER",
-    micah: {},
-  } as unknown as AgentIdentity;
 
   it("renames kit-scaffolder in place instead of creating a second account", async () => {
     const calls: string[] = [];

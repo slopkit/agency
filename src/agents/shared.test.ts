@@ -17,6 +17,7 @@ import {
   toolContextFromEnv,
   useFeedbackSkill,
 } from "./shared.ts";
+import { withEnv } from "./fixtures/with-env.ts";
 
 /**
  * The run seams, captured instead of executed: the real runtime owns when a
@@ -287,26 +288,6 @@ describe("agentInstructions glab policy", () => {
     }
   });
 });
-
-async function withEnv<T>(
-  vars: Record<string, string | undefined>,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const saved = new Map<string, string | undefined>();
-  for (const [key, value] of Object.entries(vars)) {
-    saved.set(key, process.env[key]);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
 
 describe("the layer variables a role's shell gets", () => {
   afterEach(() => {

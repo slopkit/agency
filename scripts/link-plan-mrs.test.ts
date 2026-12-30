@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { FetchImpl } from "../src/util/fetch.ts";
 import { main } from "./link-plan-mrs.ts";
 
 function json(body: unknown): Response {
@@ -9,6 +10,24 @@ function json(body: unknown): Response {
     status: 200,
     headers: { "content-type": "application/json" },
   });
+}
+
+async function backfill(root: string, fetchImpl: FetchImpl) {
+  const lines: string[] = [];
+  const log = (...args: unknown[]) => lines.push(args.join(" "));
+  const code = await main({
+    argv: ["--apply"],
+    env: {
+      CI_PROJECT_ID: "102",
+      GITLAB_TOKEN: "token",
+      GITLAB_HOST: "gitlab.example",
+    },
+    root,
+    fetchImpl,
+    log,
+    logError: log,
+  });
+  return { code, lines };
 }
 
 describe("link-plan-mrs backfill ownership guard", () => {
@@ -62,20 +81,7 @@ describe("link-plan-mrs backfill ownership guard", () => {
       }
       return json([]);
     };
-    const lines: string[] = [];
-    const log = (...args: unknown[]) => lines.push(args.join(" "));
-    const code = await main({
-      argv: ["--apply"],
-      env: {
-        CI_PROJECT_ID: "102",
-        GITLAB_TOKEN: "token",
-        GITLAB_HOST: "gitlab.example",
-      },
-      root: dir,
-      fetchImpl,
-      log,
-      logError: log,
-    });
+    const { code, lines } = await backfill(dir, fetchImpl);
 
     expect(code).toBe(1);
     expect(lines.some((line) => line.startsWith("owned"))).toBe(true);
@@ -114,20 +120,7 @@ describe("link-plan-mrs backfill ownership guard", () => {
       }
       return json([]);
     };
-    const lines: string[] = [];
-    const log = (...args: unknown[]) => lines.push(args.join(" "));
-    const code = await main({
-      argv: ["--apply"],
-      env: {
-        CI_PROJECT_ID: "102",
-        GITLAB_TOKEN: "token",
-        GITLAB_HOST: "gitlab.example",
-      },
-      root: dir,
-      fetchImpl,
-      log,
-      logError: log,
-    });
+    const { code, lines } = await backfill(dir, fetchImpl);
     expect(code).toBe(1);
     expect(lines.at(-1)).toContain("linked=1");
     expect(lines.at(-1)).toContain("owned=1");

@@ -92,7 +92,6 @@ export function addFrontmatterKey(
 export function removeFrontmatterKey(md: string, key: string): string {
   const { frontmatter } = parseFrontmatter(md);
   if ((frontmatter as Record<string, unknown>)[key] === undefined) return md;
-  if (!FRONTMATTER_RE.test(md)) return md;
   const lines = md.split("\n");
   const end = lines.findIndex(
     (candidate, index) => index > 0 && candidate.replace(/\r$/, "") === "---",

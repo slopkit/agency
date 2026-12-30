@@ -26,11 +26,7 @@ export function createTranscriptWindowTool(ctx: ToolContext) {
     }),
     async run({ data }) {
       return {
-        output: await transcriptWindowTool(ctx, {
-          path: data.path,
-          ...(data.cursor !== undefined ? { cursor: data.cursor } : {}),
-          ...(data.maxLines !== undefined ? { maxLines: data.maxLines } : {}),
-        }),
+        output: await transcriptWindowTool(ctx, data),
       };
     },
   });

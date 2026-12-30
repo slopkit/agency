@@ -240,8 +240,7 @@ export async function main({
     fetchFn: fetchImpl,
   };
   const project = env.GITLAB_PROJECT_ID || env.CI_PROJECT_ID || "";
-  const token = api.token;
-  if (!token || !project) {
+  if (!api.token || !project) {
     logError(
       "report-pipeline-scope: no GITLAB_TOKEN or GITLAB_PROJECT_ID, no line",
     );

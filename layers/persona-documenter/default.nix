@@ -14,9 +14,7 @@ in
     mergeable = true;
   };
 
-  # Only the pages this role writes. Landing pages, blog posts, release
-  # descriptions, and review comments belong to other roles now, and every
-  # mounted skill is context the model pays for on each turn.
+  # Only the pages this role writes: every mounted skill is context the model pays for on each turn.
   skills = [
     (skills.skill "write-tech-core")
     (skills.skill "write-tech-how-to")

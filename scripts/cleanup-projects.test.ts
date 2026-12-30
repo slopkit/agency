@@ -331,7 +331,6 @@ describe("the credential a sweep carries", () => {
       }
       return json([]);
     };
-    const capture = () => ({ log: () => {}, logError: () => {} });
 
     // The archive sweep accepts the narrower cleanup token first.
     await main({

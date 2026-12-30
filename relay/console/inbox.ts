@@ -6,7 +6,6 @@
  * statement about the agency state machine, not about GitLab.
  */
 import { KIT, STATUS } from "../../src/gitlab/labels.ts";
-import { MAX_REVIEW_TEST_ROUNDS } from "../../src/gitlab/mr-history.ts";
 import { ROUND_STATUSES } from "../../src/gitlab/status-machine.ts";
 import { isWorkingStatus } from "../../src/runtime/session.ts";
 
@@ -82,7 +81,6 @@ export function classify(mr: ConsoleMr): InboxItem {
   const live = mr.session !== null && isWorkingStatus(mr.session.status);
   const base = {
     ...mr,
-    roundBudget: mr.roundBudget ?? MAX_REVIEW_TEST_ROUNDS,
     tone: statusTone(mr.status),
     statusText: statusLabel(mr.status),
   };

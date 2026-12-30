@@ -31,8 +31,7 @@ export function sendJson(
   body: unknown,
   headers: ReplyHeaders = {},
 ): void {
-  res.writeHead(status, { "Content-Type": "application/json", ...headers })
-    .end(JSON.stringify(body));
+  sendBody(res, status, JSON.stringify(body), { "Content-Type": "application/json", ...headers });
 }
 
 export function sendText(
@@ -50,10 +49,7 @@ export function sendHtml(
   body: string,
   headers: ReplyHeaders = {},
 ): void {
-  res.writeHead(status, {
-    "Content-Type": "text/html; charset=utf-8",
-    ...headers,
-  }).end(body);
+  sendBody(res, status, body, { "Content-Type": "text/html; charset=utf-8", ...headers });
 }
 
 /**

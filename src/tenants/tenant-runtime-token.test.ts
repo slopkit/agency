@@ -68,7 +68,6 @@ describe("tenant token renewal across replicas", () => {
     expect(x).toEqual(y);
     expect(rig.minted).toHaveLength(2);
     expect(rig.revoked).toEqual(new Set(["old-session", "old-manage"]));
-    expect([x.session, x.manage]).not.toContain("old-session");
     expect(rig.revoked.has(x.session) || rig.revoked.has(x.manage)).toBe(false);
     expect(JSON.parse(paths.get(SESSION)!.value)).toMatchObject({ token: x.session });
     expect(JSON.parse(paths.get(SESSION)!.value).claim).toBeUndefined();
