@@ -39,6 +39,9 @@ import {
   probeSessionTurns,
 } from "../src/integration/agent-work.ts";
 import {
+  branchLookupPath,
+  branchWaitDecision,
+  type BranchLookupAnswer,
   commitFromAgentRole,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
@@ -207,33 +210,62 @@ async function sleep(ms: number) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
+/** One read-only branch lookup, classified for the wait decision. */
+async function lookupBranch(path: string): Promise<BranchLookupAnswer> {
+  const res = await fetch(`${API}${path}`, {
+    headers: { "PRIVATE-TOKEN": TOKEN },
+  });
+  const text = await res.text();
+  if (res.ok) return { kind: "present" };
+  const detail = `GET ${path} → ${res.status}: ${text.slice(0, 200)}`;
+  return res.status === 404
+    ? { kind: "not-found", detail }
+    : { kind: "error", detail };
+}
+
 /**
- * Create a merge request, tolerating the one wrong answer GitLab gives here.
- * On 2026-12-04 three runs got `400 source_branch: does not exist` for a branch
- * `git push` had just created and `/repository/branches` already served — a
- * window of a second or two behind the push, which killed a whole integration
- * run for a step that never reached agent code. Retry only that answer; every
- * other failure is thrown on the first attempt.
+ * Wait until GitLab reports the branch `git push` just created before asking
+ * for a merge request from it. GitLab's branch list is cached, so a create
+ * sent straight after the push can answer `400 source_branch does not exist`
+ * while the branch is already in the repository (5.5 to 24 seconds behind in
+ * the 2026-12 failures). The lookup is read-only and repeatable and the merge
+ * request is created once, after the branch is reported present.
  */
-async function createMergeRequestWhenBranchIsVisible(
+async function waitForBranchVisible(
+  projectId: number,
+  branch: string,
+): Promise<void> {
+  const started = Date.now();
+  const path = branchLookupPath(projectId, branch);
+  const context = { branch, project: projectId };
+  console.log(`  waiting for branch ${branch} via GET ${path}`);
+  await waitFor(`branch ${branch} in project ${projectId}`, async () => {
+    const answer = await lookupBranch(path);
+    const decision = branchWaitDecision(
+      answer,
+      Date.now() - started,
+      AGENT_WAIT_MS,
+      context,
+    );
+    if (decision.verdict === "present") return true;
+    if (decision.verdict === "fail") throw new PollFinding(decision.message);
+    return null;
+  }, AGENT_WAIT_MS);
+  console.log(
+    `  branch ${branch} visible in project ${projectId} after ${
+      Math.round((Date.now() - started) / 1000)
+    }s`,
+  );
+}
+
+async function createMergeRequest(
   projectId: number,
   body: Record<string, unknown>,
 ): Promise<{ id: number; iid: number; web_url: string }> {
-  const payload = JSON.stringify(body);
-  for (let attempt = 1;; attempt++) {
-    try {
-      return await apiJson(`/projects/${projectId}/merge_requests`, {
-        method: "POST",
-        body: payload,
-      });
-    } catch (error) {
-      const message = errorMessage(error);
-      const staleBranch = /"source_branch":\["does not exist"\]/.test(message);
-      if (!staleBranch || attempt >= 5) throw error;
-      console.log(`  ${message} — retrying the create`);
-      await sleep(2_000);
-    }
-  }
+  return await apiJson(`/projects/${projectId}/merge_requests`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 async function ensureLabel(projectId: number, name: string, color: string) {
@@ -1111,7 +1143,8 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     r = await run("git", ["push", "-u", "origin", "spec/demo"], work);
     if (!r.ok) throw new Error(`push spec branch: ${r.out}`);
 
-    const specMr = await createMergeRequestWhenBranchIsVisible(projectId, {
+    await waitForBranchVisible(projectId, "spec/demo");
+    const specMr = await createMergeRequest(projectId, {
       source_branch: "spec/demo",
       target_branch: "main",
       title: "SPEC: demo",
