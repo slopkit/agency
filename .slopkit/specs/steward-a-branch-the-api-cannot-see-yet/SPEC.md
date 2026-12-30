@@ -1,7 +1,6 @@
 ---
 title: A pushed branch is waited for before the merge request is created
 kind: spec
-mr_iid: 473
 ---
 # A pushed branch is waited for before the merge request is created
 
