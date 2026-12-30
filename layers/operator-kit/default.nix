@@ -294,6 +294,7 @@ in
   files.".opencode/kit/forge/vocabulary.ts".source = ../../src/forge/vocabulary.ts;
   files.".opencode/kit/forge/verdict-checks.ts".source = ../../src/forge/verdict-checks.ts;
   files.".opencode/kit/github/http.ts".source = ../../src/github/http.ts;
+  files.".opencode/kit/gitlab/blocked-by.ts".source = ../../src/gitlab/blocked-by.ts;
   files.".opencode/kit/gitlab/client.ts".source = ../../src/gitlab/client.ts;
   files.".opencode/kit/gitlab/env.ts".source = ../../src/gitlab/env.ts;
   files.".opencode/kit/gitlab/http.ts".source = ../../src/gitlab/http.ts;
@@ -330,6 +331,7 @@ in
   files.".opencode/kit/tools/context.ts".source = ../../src/tools/context.ts;
   files.".opencode/kit/tools/metadata.ts".source = ../../src/tools/metadata.ts;
   files.".opencode/kit/tools/core/acl.ts".source = ../../src/tools/core/acl.ts;
+  files.".opencode/kit/tools/core/blocked-handoff.ts".source = ../../src/tools/core/blocked-handoff.ts;
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/links.ts".source = ../../src/tools/core/links.ts;

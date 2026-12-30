@@ -24,6 +24,7 @@ import {
 } from "../../gitlab/mr-history.ts";
 import type { StepRunner } from "../step.ts";
 import { assertAllowed } from "./acl.ts";
+import { blockedHandoff, type HeldHandoff } from "./blocked-handoff.ts";
 import { linksOf } from "./links.ts";
 import {
   BudgetExceededError,
@@ -41,6 +42,8 @@ export type SetStatusOutput = {
   sideEffects: string[];
   /** The MR had already left `from`, so its newer status was kept. */
   movedOn?: StatusMovedOn & { detail: string };
+  /** Set when the `draft → ready` handoff stayed at draft. */
+  held?: HeldHandoff;
   /** The merge request's page. */
   webUrl?: string;
 };
@@ -181,6 +184,21 @@ export async function setStatus(
     labels.includes(KIT.task)
   ) {
     throw new InvalidTransitionError(role, from, to);
+  }
+
+  // Every agent handoff from draft to ready reads the task plan's blockers
+  // before writing the status. A hold returns a result instead of throwing, so
+  // the agent stops without retrying or asking a person.
+  if (from === STATUS.draft && to === STATUS.ready) {
+    const held = await blockedHandoff(ctx, labels, step);
+    if (held) {
+      return await withMrUrl(ctx, {
+        from,
+        to: from,
+        sideEffects: [],
+        held,
+      });
+    }
   }
 
   if (ROUND_STARTING.has(to)) {
