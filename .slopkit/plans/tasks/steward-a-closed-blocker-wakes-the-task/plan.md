@@ -6,6 +6,7 @@ parent: steward-a-task-waits-for-its-blockers
 spec: steward-a-task-waits-for-its-blockers
 source_mr_iid: 446
 split_from_mr_iid: 446
+mr_iid: 470
 ---
 # A blocker that closes without merging wakes the task's planner
 
