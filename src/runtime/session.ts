@@ -95,9 +95,9 @@ export function agencyGuardianSessionPrefix(projectId: string): string {
 }
 
 /**
- * One survey session per project per UTC day. The manual trigger and the daily
- * schedule both target it, so a second click prompts the live session instead
- * of paying for another checkout.
+ * One survey session per project per UTC day. The manual job and the daily job
+ * both target it, so a second start finds the day's run: the daily job leaves it
+ * alone, and the manual one asks for another survey only once its turn has ended.
  */
 export function agencyJanitorSessionName(
   projectId: string,
