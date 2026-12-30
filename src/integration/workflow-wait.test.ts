@@ -4,6 +4,7 @@ import {
   branchLookupPath,
   branchWaitDecision,
   commitFromAgentRole,
+  createOnceBranchIsSeen,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentNote,
@@ -510,5 +511,62 @@ describe("isAgentReportNote", () => {
         "developer",
       ),
     ).toBe(false);
+  });
+});
+
+describe("createOnceBranchIsSeen", () => {
+  const notSeen =
+    'POST /projects/1146/merge_requests → 400: {"message":{"source_branch":["does not exist"]}}';
+
+  /** Runs the create against scripted answers: a string is an error. */
+  async function attempt(answers: (string | { iid: number })[]) {
+    let clock = 0;
+    let calls = 0;
+    const result = await createOnceBranchIsSeen(
+      async () => {
+        const answer = answers[Math.min(calls++, answers.length - 1)]!;
+        if (typeof answer === "string") throw new Error(answer);
+        return answer;
+      },
+      {
+        timeoutMs: 60_000,
+        intervalMs: 15_000,
+        label: "merge request from spec/demo",
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+    ).catch((error: Error) => error.message);
+    return { result, calls };
+  }
+
+  it("tries again while GitLab has not seen the branch", async () => {
+    expect(await attempt([notSeen, notSeen, { iid: 1 }])).toEqual({
+      result: { iid: 1 },
+      calls: 3,
+    });
+  });
+
+  it("fails at once on any other answer", async () => {
+    for (
+      const other of [
+        'POST /projects/1146/merge_requests → 400: {"message":{"target_branch":["does not exist"]}}',
+        'POST /projects/1146/merge_requests → 400: {"message":{"source_branch":["does not exist"],"title":["is too long"]}}',
+        'POST /projects/1146/merge_requests → 409: {"message":["Another open merge request already exists"]}',
+        "fetch failed",
+      ]
+    ) {
+      expect(await attempt([other, { iid: 1 }])).toEqual({
+        result: other,
+        calls: 1,
+      });
+    }
+  });
+
+  it("gives up at the deadline with GitLab's answer", async () => {
+    const { result, calls } = await attempt([notSeen]);
+    expect(result).toContain(notSeen);
+    expect(calls).toBe(5);
   });
 });

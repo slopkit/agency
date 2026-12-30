@@ -6,6 +6,7 @@
 import { agentUsernameForRole } from "../agents/role-username.ts";
 import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
+import { errorMessage } from "../errors.ts";
 import { sleep as defaultSleep } from "../util/timeout.ts";
 
 export type NoteLike = {
@@ -334,4 +335,33 @@ export async function pollUntil<T>(
     await opts.onTick?.(elapsed);
     await sleep(opts.intervalMs);
   }
+}
+
+/** GitLab's one refusal that says only that it has not seen the push yet. */
+const BRANCH_NOT_SEEN =
+  /→ 400: \{"message":\{"source_branch":\["does not exist"\]\}\}$/;
+
+/**
+ * Create a merge request from a branch that was just pushed.
+ *
+ * The create can refuse the branch after the branch lookup reported it, so that
+ * lookup is not enough. Only that refusal is tried again; it creates nothing,
+ * so there is never a second merge request. Every other error fails at once.
+ */
+export async function createOnceBranchIsSeen<T>(
+  create: () => Promise<T>,
+  opts: Pick<
+    PollUntilOpts,
+    "timeoutMs" | "intervalMs" | "label" | "onError" | "sleep" | "now"
+  >,
+): Promise<T> {
+  return pollUntil(async () => {
+    try {
+      return await create();
+    } catch (error) {
+      const message = errorMessage(error);
+      if (BRANCH_NOT_SEEN.test(message)) throw error;
+      throw new PollFinding(message);
+    }
+  }, opts);
 }
