@@ -72,7 +72,7 @@ Nothing changes until a `RIG_TOKEN_<ROLE>` variable exists. Each step can be sto
    ```
 
 4. **Store each `RIG_TOKEN_<ROLE>`** as a masked, hidden group variable on `slopkit` (not protected, like the
-   `KIT_TOKEN_*` it sits beside), so the relay deploy and every enrolled project's daily lanes see it. Redeploy the
+   `KIT_TOKEN_*` it sits beside, except the operator's, which is protected), so the relay deploy and every enrolled project's daily lanes see it. Redeploy the
    relay (`deploy.nix` forwards each one that is set).
 5. **Watch one wake** of that role: the session's creator is the child (`rig token show <id>` lists its secret
    names), the MR note carries the role's identity, and the relay log shows no `x-kit-session-env` PAT for it.

@@ -333,15 +333,18 @@ export async function getGroupVar(key: string): Promise<string | null> {
   return (json as { value?: string }).value ?? null;
 }
 
-export async function setGroupVar(key: string, value: string): Promise<void> {
+export async function setGroupVar(
+  key: string,
+  value: string,
+  isProtected = false,
+): Promise<void> {
   const enc = encodeURIComponent(GROUP);
   const existing = await getGroupVar(key);
   const body = {
     key,
     value,
     masked: true,
-    // Must be available on unprotected MR/feature branches in child projects.
-    protected: false,
+    protected: isProtected,
     variable_type: "env_var",
   };
   if (dryRun) {
@@ -400,10 +403,13 @@ export async function ensurePat(
     );
     return;
   }
+  // Role tokens must reach unprotected MR branches in child projects. The
+  // operator is a group Owner and only runs from the default branch.
+  const isProtected = id.role === OPERATOR_ROLE;
   const existing = await getGroupVar(id.tokenVar);
   if (existing && !rotate) {
-    // Still refresh flags (e.g. protected → false) without rotating the secret.
-    await setGroupVar(id.tokenVar, existing);
+    // Still refresh flags (e.g. protected) without rotating the secret.
+    await setGroupVar(id.tokenVar, existing, isProtected);
     console.log(
       `pat ${id.username}: ${id.tokenVar} already set (flags refreshed; use --rotate to mint a new PAT)`,
     );
@@ -436,7 +442,7 @@ export async function ensurePat(
   }
   const token = (json as { token?: string }).token;
   if (!token) throw new Error(`create PAT ${id.username}: no token in response`);
-  await setGroupVar(id.tokenVar, token);
+  await setGroupVar(id.tokenVar, token, isProtected);
 }
 
 async function main() {
