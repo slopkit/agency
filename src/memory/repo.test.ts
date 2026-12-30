@@ -880,6 +880,23 @@ describe("askpass helper body", () => {
     expect(user).toBe("x-access-token");
   });
 
+  it("leaves the person's own ~/.git-credentials alone", async () => {
+    const { mkdtemp, readFile, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const home = await mkdtemp(join(tmpdir(), "kit-askpass-home-"));
+    const credentials = join(home, ".git-credentials");
+    await writeFile(credentials, "https://me:mine@example.invalid\n");
+    vi.stubEnv("HOME", home);
+    try {
+      const runGit: RunGit = async () => ({ code: 0, stdout: "", stderr: "" });
+      await withAskpass(home, "s3cret", runGit, ["fetch", "origin"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await readFile(credentials, "utf8")).toBe("https://me:mine@example.invalid\n");
+  });
+
   it("does not leave an empty .git behind when it had to create one", async () => {
     const { mkdtemp, access } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");
