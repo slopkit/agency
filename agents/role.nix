@@ -1,12 +1,17 @@
 # Shared Agency role agent module. Compose: unslop + agency (agency pulls
-# flue+git) + memory (rig's: the mem service and `ask`) + ask (rig's: questions about
-# the products' docs) + slopkit-feedback (Mob,
+# flue+git) + memory (mem's: the mem service and `ask`) + ask (smartass's: questions
+# about the products' docs) + slopkit-feedback (Mob,
 # active only for projects in KIT_FEEDBACK_PROJECTS: the relay forwards the
 # key to those alone).
 { role, description }:
 { layers, ... }:
 let
   avatars = import ./avatars.nix;
+  # What `ask` can be asked about: the products whose release publishes a
+  # snapshot of its docs.
+  corpus =
+    name:
+    "${name}=https://gitlab.techtailors.net/api/v4/projects/slopkit%2F${name}/packages/generic/smartass-${name}";
 in
 {
   agent = {
@@ -28,6 +33,13 @@ in
     # The ask layer's service. A template address, as the memory layer's are:
     # the runtime rebinds it per session.
     services.flue.env.ASK_MCP_URL = "http://127.0.0.1:7344/mcp";
+    services.ask.env.SMARTASS_CORPORA = builtins.concatStringsSep " " (
+      map corpus [
+        "mem"
+        "pot"
+        "rig"
+      ]
+    );
     # The mem service serves this role's `roles/<role>/` scope and commits as
     # the role's bot, for shared pages too.
     services.mem.env = {

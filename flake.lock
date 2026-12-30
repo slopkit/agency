@@ -1,5 +1,23 @@
 {
   "nodes": {
+    "ask": {
+      "locked": {
+        "dir": "rig/layers/ask",
+        "lastModified": 1798665818,
+        "narHash": "sha256-9uI7thDRVlyWjokQdJd18g44K/+ikIBHGCWhTiDs+VY=",
+        "rev": "88cb367ad721c4a70563e0d4417521b79aea96c8",
+        "revCount": 42,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/smartass",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/ask",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/smartass"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1790899423,
@@ -29,6 +47,24 @@
         "owner": "edolstra",
         "repo": "flake-compat",
         "type": "github"
+      }
+    },
+    "hunt": {
+      "locked": {
+        "dir": "rig/layers/hunt",
+        "lastModified": 1798664652,
+        "narHash": "sha256-ABs1fPVbSXoElU5XWjXT6uSohPuLwzxP0Ylnnt9NiE0=",
+        "rev": "aebebc5fef84b3c11bbe42ae1abda7165ab743b2",
+        "revCount": 137,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/hunt",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/hunt",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/hunt"
       }
     },
     "kit": {
@@ -69,6 +105,42 @@
         "owner": "hall",
         "repo": "kubenix",
         "type": "github"
+      }
+    },
+    "memory": {
+      "locked": {
+        "dir": "rig/layers/memory",
+        "lastModified": 1798666047,
+        "narHash": "sha256-yJ1Dr9oHwXUsdtBP6HCTZ10WPXpFbdyZxCME1m+hSpg=",
+        "rev": "623961c071a7399821a36e97ca7e1af9ec041ee0",
+        "revCount": 107,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/memory",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
+      }
+    },
+    "memory-services": {
+      "locked": {
+        "dir": "rig/layers/memory-services",
+        "lastModified": 1798666047,
+        "narHash": "sha256-yJ1Dr9oHwXUsdtBP6HCTZ10WPXpFbdyZxCME1m+hSpg=",
+        "rev": "623961c071a7399821a36e97ca7e1af9ec041ee0",
+        "revCount": 107,
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem",
+        "allRefs": true
+      },
+      "original": {
+        "dir": "rig/layers/memory-services",
+        "ref": "main",
+        "type": "git",
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
       }
     },
     "nixpkgs": {
@@ -177,7 +249,11 @@
     },
     "root": {
       "inputs": {
+        "ask": "ask",
+        "hunt": "hunt",
         "kit": "kit",
+        "memory": "memory",
+        "memory-services": "memory-services",
         "nixpkgs": [
           "kit",
           "nixpkgs"

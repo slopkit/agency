@@ -5,6 +5,8 @@
   role,
   nixpkgs,
   kit,
+  # The role flake's inputs, for the layers that live in a product's repository.
+  inputs,
   extraLayerModules ? { },
   ...
 }:
@@ -21,13 +23,13 @@ let
     unslop = kit.layers.unslop;
     agency = import ../layers/agency/default.nix;
     slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
-    # Rig's memory layer: the mem service and `ask`, wired into Flue. It
+    # mem's memory layer: the mem service and `ask`, wired into Flue. It
     # composes `memory-services` (the two services, no harness), which the
-    # operator composes on its own. It pins slopkit/mem.
-    memory = kit.layers.memory;
-    memory-services = kit.layers.memory-services;
+    # operator composes on its own.
+    memory = inputs.memory.layer;
+    memory-services = inputs.memory-services.layer;
     # Questions about the products' docs (slopkit/smartass).
-    ask = kit.layers.ask;
+    ask = inputs.ask.layer;
   }
   // extraLayerModules;
   agentModule = import ./agency-${role}/default.nix;
