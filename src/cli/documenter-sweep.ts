@@ -222,10 +222,11 @@ export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string
     labelEvents: (mrIid) => forge.listLabelEvents(mrIid),
     since,
   });
+  // A failed read fails the job: an empty list would say nothing is missing.
   const commits = await forge.listCommitsSince({
     ref: run.defaultBranch,
     since: since.toISOString(),
-  }).catch(() => []);
+  });
   const commitGaps = await findUndocumentedCommits({
     commits: commits.map((c) => ({
       id: c.sha,
