@@ -116,10 +116,10 @@ export function cannotReadLine(
   const head =
     `ERROR: CANNOT READ ${path} (${project} answered ${code}) after ${attempt} attempt(s) (${elapsedS}s)`;
   if (code === "401" || code === "403") {
-    // The `steward-page` job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN, so
-    // "check the token" on its own names a variable the job never sets. Say
-    // both, and say where the read has to be allowed.
-    return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (the steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN), its api scope, and the identity's membership of ${project}`;
+    // The job itself sets neither variable, so "check the token" on its own
+    // names nothing a reader can find. Say both, where they come from, and
+    // where the read has to be allowed.
+    return `${head} — check GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN (group CI variables; the first one set is used), its api scope, and the identity's membership of ${project}`;
   }
   return `${head} — a retry cannot change this answer`;
 }

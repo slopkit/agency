@@ -31,8 +31,8 @@ describe("stalled-merges CI job", () => {
     expect(job).toContain("--lane-min-age-hours 12");
   });
 
-  it("reads with a token that can list MRs, not one that can write", () => {
-    expect(job).toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
+  it("runs with the group's GITLAB_TOKEN, not a stronger one", () => {
+    expect(job).not.toContain("GITLAB_TOKEN=");
     expect(job).not.toContain("GITLAB_CLEANUP_TOKEN");
   });
 
