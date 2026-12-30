@@ -41,9 +41,6 @@ import type { RuntimeSession } from "@slopkit/runtime-client";
 import { roleCreateEnv } from "../src/runtime/role-env.ts";
 import { roleAgentName } from "../src/runtime/rig-tokens.ts";
 import { mintOperatorControlToken, refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
-
-/** `mintOperatorControlToken` for operator session `session`. */
-const mintControl = (env: NodeJS.ProcessEnv, session: string) => mintOperatorControlToken(env, fetch, session);
 import {
   OPERATOR_AGENT,
   OPERATOR_REPO_URL_DEFAULT,
@@ -197,6 +194,9 @@ function stewardCreateSettings(work: AgentWork, env: NodeJS.ProcessEnv) {
 export function agencyImageRef(role: string, host = "repo.slopkit.dev"): string {
   return `${host}/agency-${role}:latest`;
 }
+
+/** `mintOperatorControlToken` for operator session `session`. */
+const mintControl = (env: NodeJS.ProcessEnv, session: string) => mintOperatorControlToken(env, fetch, session);
 
 export type DispatchDeps = {
   client: RuntimeApi;
@@ -492,6 +492,49 @@ function mentionContext(work: AgentWork): Record<string, unknown> {
   };
 }
 
+/** What a conversation role's create request carries beyond the shared shape. */
+type ConversationCreateSettings = {
+  agent: string;
+  context: Record<string, unknown>;
+  cloneUrl: string;
+  branch: string;
+  createEnv?: Record<string, string>;
+  logSuffix: string;
+  /** Runs before a raced-create prompt (a fresh control token). */
+  beforePrompt?: (session: RuntimeSession) => Promise<unknown>;
+};
+
+/** The create-or-join request every conversation-scoped role shares. */
+async function createConversationSession(
+  work: AgentWork,
+  prompt: string,
+  name: string,
+  settings: ConversationCreateSettings,
+  lifecycle: SessionLifecycleDeps,
+): Promise<RuntimeSession> {
+  return await createOrJoinSession(
+    work,
+    name,
+    {
+      agent: settings.agent,
+      backend: "nix",
+      work: { prompt, context: settings.context },
+      workdir: {
+        kind: "clone",
+        url: settings.cloneUrl,
+        ref: settings.branch,
+      },
+      ...(settings.createEnv ? { env: settings.createEnv } : {}),
+    },
+    {
+      prompt,
+      logSuffix: settings.logSuffix,
+      ...(settings.beforePrompt ? { beforePrompt: settings.beforePrompt } : {}),
+    },
+    lifecycle,
+  );
+}
+
 async function createStewardSession(
   work: AgentWork,
   prompt: string,
@@ -522,17 +565,18 @@ async function createStewardSession(
     ...mentionContext(work),
   };
   const createEnv = stewardCreateEnv(env);
-  return await createOrJoinSession(
+  return await createConversationSession(
     work,
+    prompt,
     name,
     {
       agent,
-      backend: "nix",
-      work: { prompt, context },
-      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
-      ...(createEnv ? { env: createEnv } : {}),
+      context,
+      cloneUrl: clone.cloneUrl,
+      branch: clone.branch,
+      ...(createEnv ? { createEnv } : {}),
+      logSuffix: "",
     },
-    { prompt, logSuffix: "" },
     lifecycle,
   );
 }
@@ -571,18 +615,16 @@ async function createOperatorSession(
     ownerSession: name,
     controlToken: await (deps.mintControlToken ?? mintControl)(relayEnv, name),
   });
-  return await createOrJoinSession(
+  return await createConversationSession(
     work,
+    prompt,
     name,
     {
       agent,
-      backend: "nix",
-      work: { prompt, context },
-      workdir: { kind: "clone", url: repoUrl, ref: branch },
-      ...(createEnv ? { env: createEnv } : {}),
-    },
-    {
-      prompt,
+      context,
+      cloneUrl: repoUrl,
+      branch,
+      ...(createEnv ? { createEnv } : {}),
       logSuffix: " (operator)",
       beforePrompt: (session) =>
         (deps.refreshControlToken ?? refreshOperatorControlToken)(relayEnv, { id: session.id, name }),
@@ -633,17 +675,18 @@ async function createIndexerSession(
   const createEnv = indexerCreateEnv(deps.env ?? process.env, {
     projectPath: work.projectPath,
   });
-  return await createOrJoinSession(
+  return await createConversationSession(
     work,
+    prompt,
     name,
     {
       agent,
-      backend: "nix",
-      work: { prompt, context },
-      workdir: { kind: "clone", url: clone.cloneUrl, ref: clone.branch },
-      ...(createEnv ? { env: createEnv } : {}),
+      context,
+      cloneUrl: clone.cloneUrl,
+      branch: clone.branch,
+      ...(createEnv ? { createEnv } : {}),
+      logSuffix: " (indexer)",
     },
-    { prompt, logSuffix: " (indexer)" },
     lifecycle,
   );
 }
