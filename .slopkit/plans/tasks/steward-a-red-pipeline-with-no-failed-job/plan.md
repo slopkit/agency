@@ -5,6 +5,7 @@ kind: task
 spec: steward-a-red-pipeline-with-no-failed-job
 source_mr_iid: 453
 split_from_mr_iid: 453
+mr_iid: 467
 ---
 # A red pipeline with no failed job is not a CI failure
 
