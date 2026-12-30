@@ -276,7 +276,8 @@ kit:guardian-review:
   allow_failure: true
 
 # Daily janitor review: the quality pass. Set KIT_JANITOR_FOCUS on a manual
-# play to point it at a path or area.
+# play to point it at a path or area. A project gets one clean-up a day: once
+# the janitor has opened that day's MR, a second play starts no session.
 kit:janitor-review:
   extends: .kit_node
   stage: maintenance

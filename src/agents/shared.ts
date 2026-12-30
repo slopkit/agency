@@ -683,6 +683,7 @@ export function mountAgentRuntime(
     projectId: base.projectId,
     mrIid: base.mrIid,
     ...(base.commitSha ? { commitSha: base.commitSha } : {}),
+    runDate: initialString(base.initial, "date", undefined),
   });
   for (const tool of createToolsForRole(role, ctx, {
     startNoteLatch: base.startNoteLatch,

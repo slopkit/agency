@@ -796,6 +796,27 @@ describe("listMergedMergeRequests", () => {
   });
 });
 
+describe("listMergeRequestsCreatedSince", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks for MRs in any state created since the timestamp", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      urls.push(String(url));
+      return Promise.resolve(
+        new Response(JSON.stringify([{ iid: 465, state: "merged" }]), { status: 200 }),
+      );
+    });
+    const mrs = await createGitLabClient(CONFIG)
+      .listMergeRequestsCreatedSince("2026-12-30T00:00:00Z");
+    expect(mrs).toEqual([{ iid: 465, state: "merged", labels: [] }]);
+    expect(urls[0]).toContain("state=all");
+    expect(urls[0]).toContain("created_after=2026-12-30T00%3A00%3A00Z");
+  });
+});
+
 describe("stall-issue surface", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

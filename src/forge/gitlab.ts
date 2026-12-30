@@ -157,6 +157,11 @@ export class GitLabForge implements Forge {
       .map(changeFromGitLab);
   }
 
+  async listChangesCreatedSince(since: string): Promise<Change[]> {
+    return (await this.client.listMergeRequestsCreatedSince(since))
+      .map(changeFromGitLab);
+  }
+
   async listChangesBySourceBranch(branch: string): Promise<Change[]> {
     return (await this.client.listMergeRequestsBySourceBranch(branch))
       .map(changeFromGitLab);

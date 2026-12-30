@@ -49,6 +49,8 @@ export type ToolContext = {
   mrIid: number;
   /** A wake with no MR: `mr_comment` posts a commit comment on this SHA. */
   commitSha?: string;
+  /** The UTC day a daily run belongs to; absent on other wakes. */
+  runDate?: string;
   forge: Forge;
   /**
    * `single` when every role posts as one account: notes then name their role

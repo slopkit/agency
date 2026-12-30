@@ -88,7 +88,8 @@ export type DispatchVerdict =
 export type DailySessionResult = {
   /** Retry-log prefix and the summary's own prefix, e.g. `guardian-daily`. */
   label: string;
-  action: "create" | "prompt";
+  /** `join` is a run left to the turn already working on it. */
+  action: "create" | "prompt" | "join";
   id: string;
   pruned: number;
   verdict: DispatchVerdict;
@@ -222,6 +223,12 @@ export type DailySessionDispatch = {
   workdirDepth?: number;
   /** Extra env merged into the session service (Rig create-env support). */
   env?: Record<string, string>;
+  /**
+   * Send no prompt to a session whose turn is still running. The prompt would
+   * queue the whole job a second time behind it, which is what a CI retry after
+   * a create that did land used to do.
+   */
+  joinWorking?: boolean;
   /** The CI pipeline that dispatched this run, named in a failure line. */
   pipeline?: string;
   /**
@@ -411,6 +418,14 @@ export async function dispatchDailySession(
 
   const base = { label: opts.label, pruned: old.length };
 
+  if (existing && opts.joinWorking && isWorkingStatus(existing.status)) {
+    return {
+      ...base,
+      action: "join",
+      id: existing.id,
+      verdict: workingVerdict(existing.status),
+    };
+  }
   if (existing && isLiveStatus(existing.status)) {
     try {
       await opts.client.prompt(existing, opts.prompt);
@@ -555,6 +570,11 @@ async function readBackAfterFailure(
   return { answered, session };
 }
 
+/** The verdict for a session read back with its turn in flight. */
+function workingVerdict(status: string): DispatchVerdict {
+  return status === "creating" ? "verified-creating" : "verified-running";
+}
+
 async function verifyPromptAfterFailure(
   opts: DailySessionReplacementInputs,
   run: RunCall,
@@ -572,9 +592,7 @@ async function verifyPromptAfterFailure(
       action: "prompt",
       id: session.id,
       pruned: failed.pruned,
-      verdict: session.status === "creating"
-        ? "verified-creating"
-        : "verified-running",
+      verdict: workingVerdict(session.status),
     };
   }
   throw unconfirmed(

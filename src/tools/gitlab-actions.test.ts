@@ -44,6 +44,7 @@ function mockGitlab() {
     })),
     getMergeRequest: vi.fn(),
     listMergeRequestsByLabels: vi.fn(async () => ({ mrs: [], pages: 0 })),
+    listMergeRequestsCreatedSince: vi.fn(async () => []),
   } as unknown as GitLabClient;
 }
 
@@ -1552,6 +1553,90 @@ describe("mr_open_draft janitor plan lane", () => {
       ...runOpts,
     }) as { output: { mrIid: number } };
     expect(result.output.mrIid).toBe(7);
+    expect(gitlab.createMergeRequest).toHaveBeenCalled();
+  });
+});
+
+describe("mr_open_draft one clean-up MR a day", () => {
+  let dir: string;
+  afterEach(async () => {
+    if (dir) await rm(dir, { recursive: true, force: true });
+    delete process.env.CI_PROJECT_DIR;
+    delete process.env.CI_DEFAULT_BRANCH;
+  });
+
+  /** A forge whose janitor already opened `mr`, which has since merged. */
+  async function openedToday(mr: { iid: number; labels: string[] }) {
+    dir = await mkdtemp(join(tmpdir(), "kit-janitor-day-"));
+    process.env.CI_PROJECT_DIR = dir;
+    process.env.CI_DEFAULT_BRANCH = "main";
+    await writeFile(join(dir, "a.ts"), "export const a = 1;\n", "utf8");
+    await writeFile(join(dir, "SPEC.md"), "# Spec\n", "utf8");
+    const gitlab = mockGitlab();
+    vi.mocked(gitlab.listMergeRequestsCreatedSince).mockResolvedValue([{
+      ...mr,
+      state: "merged",
+      author: { username: "bot-janitor" },
+    }] as never);
+    return gitlab;
+  }
+  const refactor = {
+    kind: "refactor" as const,
+    slug: "second",
+    title: "refactor: second",
+    paths: ["a.ts"],
+  };
+  const spec = {
+    kind: "spec" as const,
+    slug: "janitor-second",
+    title: "spec: second",
+    planPath: "SPEC.md",
+  };
+
+  it.each([
+    ["a refactor after a refactor", KIT.refactor, refactor],
+    ["a plan after a refactor", KIT.refactor, spec],
+    ["a refactor after a plan", KIT.spec, refactor],
+  ])("refuses %s, before any write", async (_name, label, data) => {
+    const gitlab = await openedToday({ iid: 21, labels: [label] });
+    const tool = createOpenDraftTool(makeCtx({
+      role: "janitor",
+      mrIid: 0,
+      runDate: "2026-12-30",
+      forge: gitLabForge(gitlab),
+    }));
+    await expect(tool.run({ data, ...runOpts })).rejects.toThrow(
+      /the janitor already opened !21 today/,
+    );
+    expect(gitlab.listMergeRequestsCreatedSince).toHaveBeenCalledWith(
+      "2026-12-30T00:00:00Z",
+    );
+    expect(gitlab.createBranch).not.toHaveBeenCalled();
+    expect(gitlab.createMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("still opens the plan a person asked for on an MR", async () => {
+    const gitlab = await openedToday({ iid: 21, labels: [KIT.refactor] });
+    const tool = createOpenDraftTool(makeCtx({
+      role: "janitor",
+      mrIid: 3,
+      forge: gitLabForge(gitlab),
+    }));
+    await tool.run({ data: spec, ...runOpts });
+    expect(gitlab.createMergeRequest).toHaveBeenCalled();
+  });
+
+  it("does not hold the scaffolder that splits the janitor's plan", async () => {
+    const gitlab = await openedToday({ iid: 21, labels: [KIT.spec] });
+    const tool = createOpenDraftTool(makeCtx({
+      role: "scaffolder",
+      mrIid: 0,
+      forge: gitLabForge(gitlab),
+    }));
+    await tool.run({
+      data: { kind: "epic", slug: "e", title: "epic: e", planPath: "SPEC.md" },
+      ...runOpts,
+    });
     expect(gitlab.createMergeRequest).toHaveBeenCalled();
   });
 });

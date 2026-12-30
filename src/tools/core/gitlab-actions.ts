@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { undraftTitle } from "../../gitlab/client.ts";
 import { guardianLaneHolder } from "../../gitlab/guardian-lane.ts";
 import {
+  janitorMrSince,
   openJanitorLaneMr,
   toJanitorLaneMr,
   type JanitorLane,
@@ -33,6 +34,7 @@ import {
   parseFrontmatter,
   serializeFrontmatter,
 } from "../../sync/frontmatter.ts";
+import { utcDay } from "../../util/day.ts";
 import { assertAllowed } from "./acl.ts";
 import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
@@ -391,9 +393,7 @@ const OPEN_DRAFT_RULES: Record<OpenDraftInput["kind"], OpenDraftRules> = {
  * kind.
  *
  * The error is the instruction: a run that cannot open its MR must say what is
- * already waiting instead of inventing a second slot. The relay's post-merge
- * sweep reads the same rule from `src/gitlab/janitor-lane.ts`, so the gate and
- * the refusal cannot drift.
+ * already waiting instead of inventing a second slot.
  */
 async function assertJanitorLaneFree(
   ctx: ToolContext,
@@ -414,6 +414,27 @@ async function assertJanitorLaneFree(
   throw new Error(
     `an open ${label} MR (!${holder.iid}) already fills the janitor's ${lane} lane; ` +
       `only one is open at a time — leave that lane to its MR`,
+  );
+}
+
+/**
+ * Refuse a clean-up run's second MR of the day, whatever its kind.
+ *
+ * A run opens one MR, direct or planned, and a project gets one run a day. The
+ * lane check cannot hold that: the two lanes are separate, and a refactor that
+ * merged leaves its lane free again. `runDate` is the day the run started, so a
+ * run that passes midnight still finds its own MR.
+ *
+ * Only a run with no MR of its own is scoped. A person who mentions the janitor
+ * on an MR may still get the plan they asked for.
+ */
+async function assertJanitorRunHasNoMr(ctx: ToolContext): Promise<void> {
+  if (ctx.role !== "janitor" || ctx.mrIid > 0) return;
+  const opened = await janitorMrSince(ctx.forge, ctx.runDate ?? utcDay());
+  if (!opened) return;
+  throw new Error(
+    `the janitor already opened !${opened.iid} today; a project gets one ` +
+      `clean-up MR a day, direct or planned — finish the run without another`,
   );
 }
 
@@ -453,6 +474,7 @@ export async function openDraft(
   if (commitPaths.length === 0) throw new Error(rules.missingPaths);
 
   await assertJanitorLaneFree(ctx, data.kind);
+  await assertJanitorRunHasNoMr(ctx);
   await assertGuardianLaneFree(ctx, data.kind, defaultBranch);
 
   await step.do("create-branch", async () => {

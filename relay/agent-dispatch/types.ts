@@ -14,7 +14,6 @@ import type {
   OpenIssueLaneFn,
   ReadMrFn,
   ReadMrPipelinesFn,
-  ReadOpenJanitorMrsFn,
   WriteMrLabelsFn,
 } from "../../src/relay/types.ts";
 import type { ForgeConnection } from "../../src/tenants/types.ts";
@@ -90,20 +89,17 @@ export type CloseDispatchSlice = {
 
 /**
  * The merge event's slice: the token-gated label write and lane issue close
- * above the runtime guard, the split and wipe wakes, the janitor sweep inputs
- * and the handler's environment.
+ * above the runtime guard, the split and wipe wakes and the handler's
+ * environment.
  */
 export type MergeDispatchSlice = {
   projectId: string;
-  projectPath?: string;
-  gitlabUrl: string;
   apiToken: string;
   dispatchDeps: DispatchDeps | null;
   readMr?: ReadMrFn;
   writeMrLabels?: WriteMrLabelsFn;
   closeIssueLane?: CloseIssueLaneFn;
-  readOpenJanitorMrs?: ReadOpenJanitorMrsFn;
-  /** The handler's environment: janitor create env, trigger-ref fallback. */
+  /** The handler's environment: trigger-ref fallback. */
   env?: NodeJS.ProcessEnv;
 };
 

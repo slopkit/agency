@@ -334,6 +334,18 @@ describe("GitHubForge", () => {
     ]);
   });
 
+  it("lists the pull requests opened since a time, in any state", async () => {
+    const { forge: gh } = forge({
+      "GET /repos/acme/app/pulls?state=all&sort=created&direction=desc&per_page=100": [
+        { ...PR, number: 9, created_at: "2026-12-30T08:00:00Z" },
+        { ...PR, number: 8, state: "closed", created_at: "2026-12-30T00:00:00Z" },
+        { ...PR, number: 7, created_at: "2026-12-29T23:59:59Z" },
+      ],
+    });
+    const opened = await gh.listChangesCreatedSince("2026-12-30T00:00:00Z");
+    expect(opened.map((c) => c.number)).toEqual([9, 8]);
+  });
+
   it("reads a missing file as null", async () => {
     const { forge: f, calls } = forge({
       "GET /repos/acme/app/contents/.slopkit/config.ts?ref=main": "export default {}",

@@ -37,7 +37,6 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
-| `kit::refactor` merge | Wipe the MR's sessions, then start the janitor's next survey when no other `kit::refactor` and no janitor plan is open |
 | Other default-branch merge | Wipe the MR's other sessions; nothing else runs, because the documentation step already happened on the branch |
 | `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
 | `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
@@ -753,7 +752,16 @@ project at that minute) or `"12:00-14:00"` (spread), or turns it off with
 `false`. Each run is claimed in `agency_daily_run` (one row per connection,
 project, job and UTC day), so several relay pods start it once; the row keeps
 the outcome. A relay down at a slot runs the job when it comes back, the same
-day. The scheduler needs the database; without `FLUE_DATABASE_URL` it is off.
+day; a relay that restarts after the claim does not start it again. The
+scheduler needs the database; without `FLUE_DATABASE_URL` it is off.
+
+The janitor's daily run is the only thing that starts a clean-up by itself; a
+merged `kit::refactor` starts nothing. Two checks hold it to one a day when the
+job runs again the same day, by its own retry or by hand: a start that finds
+the day's survey still working joins it instead of prompting it a second time,
+and one that finds an MR the janitor opened that day starts no session
+(`janitor-survey skipped mr=!…`). `mr_open_draft` refuses the second MR on the
+same rule (`src/gitlab/janitor-lane.ts`).
 
 Not yet: a project choosing a runtime other than its tenant's default
 (`runtime` in `.slopkit/config.ts` is read by the config loader, not by the

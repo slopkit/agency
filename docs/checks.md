@@ -96,7 +96,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
-| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `ReadOpenJanitorMrsFn`, `MarkColdStartHintFn` | Review |
+| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
@@ -115,9 +115,8 @@ One row above has no module to point at, only the runtime's own answer. The entr
 `import.meta.main`; the older `` import.meta.url === `file://${process.argv[1]}` `` spelling compares
 an encoded URL with a raw path, so a checkout under a path that needs encoding made the lane exit 0
 having run nothing (`/tmp/probe dir/…` reproduces it), and three spellings of one question is two too
-many. The run's UTC day is `utcDay`, because that string keys a daily session's name: the cron and
-the relay's sweep must compute the same one for the same morning, or that morning gets two sessions
-and two clones.
+many. The run's UTC day is `utcDay`, because that string keys a daily session's name: a job and its
+retry must compute the same one for the same day, or that day gets two sessions and two clones.
 
 The call shape has one gate with three readers. `scripts/request-shape.test.ts` reads the helpers
 under `scripts/`, the client's sources under `src/gitlab/` (skipping `http.ts`, which is the shape,

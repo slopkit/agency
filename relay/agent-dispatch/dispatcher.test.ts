@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   ChangeEvent,
   CiEvent,
@@ -13,7 +13,6 @@ import type { ForgeConnection } from "../../src/tenants/types.ts";
 import type { DispatchDeps } from "../dispatch.ts";
 import { MISSING_RUNTIME } from "../env-deps.ts";
 import { buildSplitModeMessage } from "../../src/relay/split-message.ts";
-import { resetJanitorSweeps } from "../server.ts";
 import { dispatchAgentEvent } from "./dispatcher.ts";
 import { createDispatchClosure } from "./shared.ts";
 import type { AgentDispatchInput } from "./types.ts";
@@ -1781,24 +1780,6 @@ function mergeEvent(
   });
 }
 
-/** A runtime client whose session create succeeds, so a sweep can report ran. */
-function sweepClient(): DispatchDeps["client"] {
-  return {
-    getByName: vi.fn(async () => null),
-    list: vi.fn(async () => []),
-    create: vi.fn(async (input: { name?: string }) => ({
-      id: "sess-sweep",
-      name: input.name ?? "agency-janitor-42-2026-12-28",
-      agent: "agency-janitor",
-      status: "running",
-    })),
-    prompt: vi.fn(async () => {}),
-    delete: vi.fn(async () => {}),
-  } as unknown as DispatchDeps["client"];
-}
-
-const MERGE_SWEEP_ENV = { KIT_TOKEN_JANITOR: "janitor-pat" };
-
 describe("agent webhook dispatcher — reopen handler", () => {
   it("marks the cold-start hint, prints the entry line first and dispatches nobody", async () => {
     const order: string[] = [];
@@ -1891,10 +1872,6 @@ describe("agent webhook dispatcher — close handler", () => {
 });
 
 describe("agent webhook dispatcher — merge handler", () => {
-  beforeEach(() => {
-    resetJanitorSweeps();
-  });
-
   it("clears terminal labels and closes the task lane issue above the missing-runtime return", async () => {
     const order: string[] = [];
     const log = vi.spyOn(console, "log").mockImplementation((...args) => {
@@ -1916,13 +1893,11 @@ describe("agent webhook dispatcher — merge handler", () => {
         order.push("closeIssueLane");
         return "closed" as const;
       });
-      const readOpenJanitorMrs = vi.fn(async () => []);
       const { input, dispatch } = makeInput({
         dispatchDeps: null,
         readMr,
         writeMrLabels,
         closeIssueLane,
-        readOpenJanitorMrs,
       });
       const result = await dispatchAgentEvent(
         mergeEvent(["kit::task", "status::ready"], {
@@ -1950,7 +1925,6 @@ describe("agent webhook dispatcher — merge handler", () => {
         changeNumber: 12,
       });
       expect(dispatch).not.toHaveBeenCalled();
-      expect(readOpenJanitorMrs).not.toHaveBeenCalled();
       const entry =
         "log:relay: mr project=42 mr=!12 action=merge labels=kit::task,status::ready";
       expect(order.filter((line) => line === entry)).toHaveLength(1);
@@ -2265,218 +2239,32 @@ describe("agent webhook dispatcher — merge handler", () => {
     }]);
   });
 
-  it("runs the refactor sweep after the wake and counts it", async () => {
-    const order: string[] = [];
-    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
-      const line = String(args[0]);
-      order.push(`log:${line}`);
-    });
-    try {
-      const readMr = vi.fn(async () => ({
-        id: 7712,
-        labels: ["kit::refactor"],
-        state: "merged",
-      }));
-      const readOpenJanitorMrs = vi.fn(async () => {
-        order.push("readOpenJanitorMrs");
-        return [];
-      });
-      const dispatch = vi.fn(async (work: AgentWork) => {
-        order.push(`dispatch:${work.role}:${work.reason}`);
-      });
-      const { input } = makeInput({
-        readMr,
-        readOpenJanitorMrs,
-        dispatch,
-        dispatchDeps: { client: sweepClient() },
-        env: MERGE_SWEEP_ENV,
-      });
-      const result = await dispatchAgentEvent(
-        mergeEvent(["kit::refactor"]),
-        input,
-      );
-      expect(result).toEqual({ dispatched: 2 });
-      const entry =
-        "log:relay: mr project=42 mr=!12 action=merge labels=kit::refactor";
-      expect(order.filter((line) => line === entry)).toHaveLength(1);
-      expect(order[0]).toBe(entry);
-      expect(order.indexOf("dispatch:wipe:mr_merged")).toBeGreaterThan(0);
-      expect(order.indexOf("readOpenJanitorMrs")).toBeGreaterThan(
-        order.indexOf("dispatch:wipe:mr_merged"),
-      );
-      expect(order).toContain(
-        "log:relay: janitor sweep create project=42 mr=!12 session=sess-sweep",
-      );
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("does not sweep on a non-refactor merge", async () => {
-    const readMr = vi.fn(async () => ({
-      id: 7712,
-      labels: ["kit::task"],
-      state: "merged",
-    }));
-    const readOpenJanitorMrs = vi.fn(async () => []);
-    const { input } = makeInput({
-      readMr,
-      readOpenJanitorMrs,
-      dispatchDeps: { client: sweepClient() },
-      env: MERGE_SWEEP_ENV,
-    });
-    const result = await dispatchAgentEvent(
-      mergeEvent(["kit::task"]),
-      input,
-    );
-    expect(result).toEqual({ dispatched: 1 });
-    expect(readOpenJanitorMrs).not.toHaveBeenCalled();
-  });
-
-  it("logs a failing sweep and contributes nothing to the dispatched count", async () => {
-    const logs = spyLogs();
-    try {
-      const readMr = vi.fn(async () => ({
-        id: 7712,
-        labels: ["kit::refactor"],
-        state: "merged",
-      }));
-      const readOpenJanitorMrs = vi.fn(async () => {
-        throw new Error("gitlab down");
-      });
-      const { input } = makeInput({
-        readMr,
-        readOpenJanitorMrs,
-        dispatchDeps: { client: sweepClient() },
-        env: MERGE_SWEEP_ENV,
-      });
-      const result = await dispatchAgentEvent(
-        mergeEvent(["kit::refactor"]),
-        input,
-      );
-      expect(result).toEqual({ dispatched: 1 });
-      expect(logs.errors()).toContain(
-        "relay: janitor sweep failed project=42 mr=!12: gitlab down",
-      );
-    } finally {
-      logs.restore();
-    }
-  });
-
-  it("sweeps once per merged MR across handler instances and again for another MR", async () => {
-    const logs = spyLogs();
-    try {
-      const readMr = vi.fn(async () => ({
-        id: 7712,
-        labels: ["kit::refactor"],
-        state: "merged",
-      }));
-      const make = () =>
-        makeInput({
-          readMr,
-          readOpenJanitorMrs: vi.fn(async () => []),
-          dispatchDeps: { client: sweepClient() },
-          env: MERGE_SWEEP_ENV,
-        });
-      const first = make();
-      const second = make();
-      const other = make();
-      expect(
-        await dispatchAgentEvent(
-          mergeEvent(["kit::refactor"], {
-            change: {
-              number: 12,
-              id: 7712,
-              title: "Fix the thing",
-              state: "merged",
-              labels: ["kit::refactor"],
-            },
-          }),
-          first.input,
-        ),
-      ).toEqual({ dispatched: 2 });
-      expect(
-        await dispatchAgentEvent(
-          mergeEvent(["kit::refactor"], {
-            change: {
-              number: 12,
-              id: 7712,
-              title: "Fix the thing",
-              state: "merged",
-              labels: ["kit::refactor"],
-            },
-          }),
-          second.input,
-        ),
-      ).toEqual({ dispatched: 1 });
-      expect(logs.lines()).toContain(
-        "relay: janitor sweep skipped project=42 mr=!12 reason=already_ran",
-      );
-      expect(
-        await dispatchAgentEvent(
-          mergeEvent(["kit::refactor"], {
-            change: {
-              number: 13,
-              id: 7713,
-              title: "Another thing",
-              state: "merged",
-              labels: ["kit::refactor"],
-            },
-          }),
-          other.input,
-        ),
-      ).toEqual({ dispatched: 2 });
-    } finally {
-      logs.restore();
-    }
-  });
-
-  it("sweeps again after resetJanitorSweeps clears the set", async () => {
+  it("starts no clean-up when a refactor merges", async () => {
     const readMr = vi.fn(async () => ({
       id: 7712,
       labels: ["kit::refactor"],
       state: "merged",
     }));
-    const readOpenJanitorMrs = vi.fn(async () => []);
-    const make = () =>
-      makeInput({
-        readMr,
-        readOpenJanitorMrs,
-        dispatchDeps: { client: sweepClient() },
-        env: MERGE_SWEEP_ENV,
-      });
-    const first = make();
-    expect(
-      await dispatchAgentEvent(mergeEvent(["kit::refactor"]), first.input),
-    ).toEqual({ dispatched: 2 });
-    resetJanitorSweeps();
-    const second = make();
-    expect(
-      await dispatchAgentEvent(mergeEvent(["kit::refactor"]), second.input),
-    ).toEqual({ dispatched: 2 });
-    expect(readOpenJanitorMrs).toHaveBeenCalledTimes(2);
-  });
-
-  it("never sweeps without a runtime", async () => {
-    const readMr = vi.fn(async () => ({
-      id: 7712,
-      labels: ["kit::refactor"],
-      state: "merged",
-    }));
-    const readOpenJanitorMrs = vi.fn(async () => []);
-    const { input, dispatch } = makeInput({
+    const client = {
+      getByName: vi.fn(async () => null),
+      list: vi.fn(async () => []),
+      create: vi.fn(),
+      prompt: vi.fn(),
+      delete: vi.fn(),
+    };
+    const { input, dispatched } = makeInput({
       readMr,
-      readOpenJanitorMrs,
-      dispatchDeps: null,
-      env: MERGE_SWEEP_ENV,
+      dispatchDeps: { client: client as unknown as DispatchDeps["client"] },
+      env: { KIT_TOKEN_JANITOR: "janitor-pat" },
     });
     const result = await dispatchAgentEvent(
       mergeEvent(["kit::refactor"]),
       input,
     );
-    expect(result).toEqual({ dispatched: 0, error: MISSING_RUNTIME });
-    expect(dispatch).not.toHaveBeenCalled();
-    expect(readOpenJanitorMrs).not.toHaveBeenCalled();
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+    expect(client.create).not.toHaveBeenCalled();
+    expect(client.prompt).not.toHaveBeenCalled();
   });
 });
 
