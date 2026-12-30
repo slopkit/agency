@@ -74,6 +74,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
 - Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
 - A merge or close no longer starts a session to find out about it. The merge wipes the merge request's sessions, so a wake sent shortly before looked silent, and the relay sent it again about two minutes later: a new session read everything, reported "already merged" and stayed, or "Dispatch to `<role>` failed" landed on the merged change. The relay now reads the merge request first and stops there. A mention on an already merged or closed one is still sent again.
+- `test-integration-main` waits for GitLab to report the branch it just pushed before creating the merge request. GitLab's cached branch list served `400 source_branch does not exist` for a branch that existed and reddened `main` eight times since 19 December: the old retry gave up after 20 to 57 seconds while the branch appeared 5.5 to 24 seconds later. A branch that never appears still fails the job at the deadline, naming the branch, the project and GitLab's last answer; any lookup error other than not-found fails at once.
 
 ### Security
 
