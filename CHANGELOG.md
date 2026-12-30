@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A plan or spec title with a colon and quotes, such as `Fix: the "x" path`, stays as it is through sync. Each round trip put another backslash before every quote.
 - The nightly re-drive leaves a merge request alone when its newest refused event waits on a person. An older refused event for the same role was driven instead.
 - The daily documentation sweep fails when it cannot read the commits of the default branch, instead of reporting that nothing is missing.
 - `scripts/wait-ci.sh` lists every job of a pipeline and saves its log. It read the first 20 only, so a failed job after those was not named.

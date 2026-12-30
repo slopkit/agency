@@ -28,6 +28,26 @@ describe("frontmatter", () => {
     expect(body).toBe("Body text\n");
   });
 
+  it("reads back a title that had to be quoted", () => {
+    for (const title of [
+      'Fix: the "x" path',
+      "Fix: C:\\new\\table",
+      "Two lines:\nand a # sign",
+    ]) {
+      const md = serializeFrontmatter({ title }, "Body\n");
+      const read = parseFrontmatter(md);
+      expect(read.frontmatter.title).toBe(title);
+      expect(serializeFrontmatter(read.frontmatter, read.body)).toBe(md);
+    }
+  });
+
+  it("keeps a hand-written quoted value that is not a JSON string", () => {
+    expect(parseFrontmatter('---\ntitle: "Match \\d: digits"\n---\n').frontmatter.title)
+      .toBe("Match \\d: digits");
+    expect(parseFrontmatter("---\ntitle: 'a \\n b'\n---\n").frontmatter.title)
+      .toBe("a \\n b");
+  });
+
   it("returns empty frontmatter when missing", () => {
     const { frontmatter, body } = parseFrontmatter("# just a title\n");
     expect(frontmatter).toEqual({});
