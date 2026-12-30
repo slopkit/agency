@@ -174,6 +174,7 @@ describe("refreshOperatorControlToken", () => {
     expect(await refreshOperatorControlToken(env, { id: "s1", name: "agency-operator-a" }, fetchFn)).toBe(true);
     expect(calls[1]?.url).toBe("https://rig.example/v1/sessions/s1/files?path=kit%2Fsession-control-token");
     expect(new Headers(calls[1]?.init?.headers).get("authorization")).toBe("Bearer admin");
+    expect(new Headers(calls[1]?.init?.headers).get("content-type")).toBe("application/octet-stream");
     expect(calls[1]?.init?.body).toBe("fresh");
     log.mockRestore();
   });

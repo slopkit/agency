@@ -106,6 +106,21 @@ export type RunOptions = {
   logError?: (...args: unknown[]) => void;
 };
 
+/** One merge request's label events, or null after logging why it could not be read. */
+async function readLabelEvents(
+  client: GitLabClient,
+  mrIid: number,
+  log: (...args: unknown[]) => void,
+): Promise<LaneLabelEvent[] | null> {
+  try {
+    return await client.fetchMrLabelEvents(mrIid);
+  } catch (error) {
+    const message = errorMessage(error);
+    log(`!${mrIid}: label events unreadable (${message.slice(0, 160)})`);
+    return null;
+  }
+}
+
 /** Latest `add` of the approval label, as the ISO string GitLab sent. */
 async function approvedAt(
   client: GitLabClient,
@@ -113,14 +128,8 @@ async function approvedAt(
   statusLabel: string,
   log: (...args: unknown[]) => void,
 ): Promise<string | null> {
-  try {
-    const events = await client.fetchMrLabelEvents(mr.iid);
-    return newestAddOf(events, statusLabel);
-  } catch (error) {
-    const message = errorMessage(error);
-    log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
-    return null;
-  }
+  const events = await readLabelEvents(client, mr.iid, log);
+  return events ? newestAddOf(events, statusLabel) : null;
 }
 
 /** The default horizon for the lane question, in hours. */
@@ -138,15 +147,8 @@ async function clockFor(
   mr: { iid: number; labels: string[] },
   log: (...args: unknown[]) => void,
 ): Promise<{ label: string; at: string } | null> {
-  let events: LaneLabelEvent[];
-  try {
-    events = await client.fetchMrLabelEvents(mr.iid);
-  } catch (error) {
-    const message = errorMessage(error);
-    log(`!${mr.iid}: label events unreadable (${message.slice(0, 160)})`);
-    return null;
-  }
-  return statusClock(mr.labels, events);
+  const events = await readLabelEvents(client, mr.iid, log);
+  return events ? statusClock(mr.labels, events) : null;
 }
 
 /**
