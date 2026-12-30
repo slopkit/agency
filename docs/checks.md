@@ -97,7 +97,9 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Registry tag-card address and bare HEAD probe | `src/ci/registry.ts` — `DEFAULT_HOST`, `cardUrl`, `imageUrl`, `layerImageUrl`, `workspaceRoles`, `readRegistryTag` | Review |
 | Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
-| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
+| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads, dependency scan) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn`, `ListDraftTasksFn`, `ListChangeFilesFn`, `ReadFileAtRefFn` | Review |
+| The task plan `blocked_by` header parser | `src/sync/blocked-by.ts` — `parseBlockedByHeader` | Review |
+| The dependency wake scan and its delivery | `relay/agent-dispatch/dependent-wake.ts` — `wakeDependentTasks`, `isTaskPlanPath` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |

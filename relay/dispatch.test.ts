@@ -314,6 +314,8 @@ describe("dispatchAgentWork", () => {
       for (
         const [extra, expected] of [
           [{ redrive: { statusLabel: "status::ready", clockAt: null } }, "nightly_redrive"],
+          [{ dependencyWake: { kind: "closed", blockerIid: 12 } }, "dependency_closed"],
+          [{ dependencyWake: { kind: "merged", blockerIid: 12 } }, "dependency_merged"],
           [{ requestedByOperator: true }, "operator_mention"],
           [{ pipelineResult: true }, "pipeline_result"],
           [{}, "none"],
@@ -1246,7 +1248,7 @@ describe("dispatchAgentWork", () => {
   describe("a silent wake whose session is gone reads the MR before it re-sends", () => {
     /** One silent wake with no session left, and what the MR read answers. */
     async function silentWakeOn(
-      readMr: () => Promise<{ state: string } | null>,
+      readMr: (work: AgentWork) => Promise<{ state: string } | null>,
       overrides: Partial<AgentWork> = {},
     ) {
       resetFailureNotes();
@@ -1309,6 +1311,42 @@ describe("dispatchAgentWork", () => {
       );
       expect(triggers).toBe(1);
       expect(read).not.toHaveBeenCalled();
+    });
+
+    it("re-reads the dependent task's own open state for a dependency wake", async () => {
+      const dependencyWake = { kind: "closed" as const, blockerIid: 12 };
+      const { triggers, read } = await silentWakeOn(
+        async () => ({ state: "open" }),
+        {
+          mrIid: 21,
+          mrId: 9021,
+          role: "planner",
+          reason: "dependency_closed",
+          dependencyWake,
+        },
+      );
+      expect(triggers).toBe(2);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({
+        mrIid: 21,
+        dependencyWake,
+      }));
+      expect(read.mock.calls[0][0].mrNotOpenAtWake).toBeUndefined();
+    });
+
+    it("stops a dependency wake retry when the dependent task closed since", async () => {
+      const { triggers, notifyFailure } = await silentWakeOn(
+        async () => ({ state: "closed" }),
+        {
+          mrIid: 21,
+          mrId: 9021,
+          role: "planner",
+          reason: "dependency_closed",
+          dependencyWake: { kind: "closed", blockerIid: 12 },
+        },
+      );
+      expect(triggers).toBe(1);
+      expect(notifyFailure).not.toHaveBeenCalled();
     });
   });
 

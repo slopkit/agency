@@ -63,12 +63,16 @@ import type { ForgeConnection } from "../src/tenants/types.ts";
 import { recordSessionOnMr } from "../src/relay/session-index.ts";
 import type {
   AgentWork,
+  ListChangeFilesFn,
+  ListDraftTasksFn,
+  ReadFileAtRefFn,
   ReadMrFn,
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
   ReadProjectPathFn,
   WriteMrLabelsFn,
 } from "../src/relay/types.ts";
+import { KIT, STATUS } from "../src/gitlab/labels.ts";
 import { refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
 import { isResumableStatus } from "../src/runtime/session.ts";
 import { createSubscriptionStore } from "../src/subscriptions/store.ts";
@@ -568,6 +572,59 @@ export async function defaultRecordSession(
   }
 }
 
+/**
+ * The dependency scan's candidate list: open `kit::task` merge requests
+ * carrying `status::draft` in the project. `listOpenChangesByLabels` unions
+ * labels, so the status filter is applied here with the kind.
+ */
+export async function defaultListDraftTasks(
+  opts: Parameters<ListDraftTasksFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ListDraftTasksFn> {
+  const changes = await forgeForProject(opts.projectId, opts.token, opts.env)
+    .listOpenChangesByLabels([KIT.task]);
+  return changes
+    .filter((change) =>
+      change.labels.includes(KIT.task) && change.labels.includes(STATUS.draft)
+    )
+    .map((change) => ({
+      iid: change.number,
+      id: change.id,
+      title: change.title,
+      ...(change.url ? { url: change.url } : {}),
+      labels: change.labels,
+      ...(change.headSha ? { headSha: change.headSha } : {}),
+      ...(change.sourceBranch ? { sourceBranch: change.sourceBranch } : {}),
+    }));
+}
+
+/** The changed paths of one merge request, without files it deleted. */
+export async function defaultListChangeFiles(
+  opts: Parameters<ListChangeFilesFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ListChangeFilesFn> {
+  const diffs = await forgeForProject(opts.projectId, opts.token, opts.env)
+    .listChangeDiffs(opts.mrIid);
+  return diffs
+    .filter((diff) => !diff.deletedFile)
+    .map((diff) => diff.newPath || diff.oldPath);
+}
+
+/** A repository file's text at one ref, or null when it is absent there. */
+export async function defaultReadFileAtRef(
+  opts: Parameters<ReadFileAtRefFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadFileAtRefFn> {
+  return await forgeForProject(opts.projectId, opts.token, opts.env)
+    .getFile(opts.path, opts.ref);
+}
+
 export async function defaultReadMrPipelines(
   opts: Parameters<ReadMrPipelinesFn>[0] & {
     /** The handler's env: which forge and host; the process env when absent. */
@@ -595,6 +652,7 @@ export async function defaultPreflight(
     ...(work.requestedByOperator ? { requestedByOperator: true } : {}),
     ...(work.pipelineResult ? { pipelineResult: true } : {}),
     ...(work.redrive ? { redrive: work.redrive } : {}),
+    ...(work.dependencyWake ? { dependencyWake: work.dependencyWake } : {}),
     ...(connection ? { identities: preflightIdentities(connection) } : {}),
   });
 }

@@ -4,6 +4,7 @@
  * action returns null with no side effect.
  */
 import type { ForgeEvent } from "../../src/forge/events.ts";
+import { dispatchAgentWork } from "../dispatch.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { handleCiEvent } from "./ci.ts";
 import { handleCloseEvent } from "./close.ts";
@@ -83,8 +84,17 @@ export async function dispatchAgentEvent(
     if (event.action === "close") {
       return await handleCloseEvent(event, {
         projectId: input.projectId,
+        ...(input.projectPath ? { projectPath: input.projectPath } : {}),
+        apiToken: input.apiToken,
         dispatchDeps: input.dispatchDeps,
+        readMr: input.readMr,
+        listDraftTasks: input.listDraftTasks,
+        listChangeFiles: input.listChangeFiles,
+        readFileAtRef: input.readFileAtRef,
         run,
+        // Raw delivery: a dependency wake carries the dependent task's own
+        // context, never the close event's subscription line or state stamp.
+        deliver: input.dispatch ?? dispatchAgentWork,
       });
     }
     if (event.action === "merge") {
