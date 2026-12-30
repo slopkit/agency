@@ -1,12 +1,12 @@
 /**
  * The Rig supervisor's admin REST calls: minting, listing and revoking tokens,
- * and setting a token's secrets.
+ * setting a token's secrets, and uploading a file into a session.
  *
  * The relay mints operator and tenant tokens (`rig-mint.ts`), and the ops
  * scripts bulk-mint child tokens, read the token/session lists and revoke
- * tokens when a hosted tenant moves. All of them speak the same Bearer JSON
- * protocol, so the URL, headers, body encoding, parsing and failure line live
- * here instead of in a client per script.
+ * tokens when a hosted tenant moves. All of them speak the same Bearer
+ * protocol, so the base URL, headers, body encoding, parsing and failure line
+ * live here instead of in a client per script.
  */
 
 import type { FetchImpl } from "../util/fetch.ts";
@@ -43,20 +43,29 @@ export type RigAdminCall = {
   fetchFn?: FetchImpl;
 };
 
-async function rigFetch(
+export type RigAdminFetchOptions =
+  /** A JSON body, encoded with `content-type: application/json`. */
+  | { jsonBody: unknown }
+  /** A raw body, sent as given; pair it with `contentType` when the runtime needs one. */
+  | { body?: RequestInit["body"]; contentType?: string };
+
+/** One admin request as `fetch` sees it: trimmed base URL and Bearer header. */
+export async function rigAdminFetch(
   call: RigAdminCall,
   method: string,
   path: string,
-  body?: unknown,
+  opts: RigAdminFetchOptions = {},
 ): Promise<Response> {
   const fetchFn: FetchImpl = call.fetchFn ?? fetch;
+  const body = "jsonBody" in opts ? JSON.stringify(opts.jsonBody) : opts.body;
+  const contentType = "jsonBody" in opts ? "application/json" : opts.contentType;
   return await fetchFn(`${call.baseUrl.replace(/\/+$/, "")}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${call.bearer}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
+      ...(contentType ? { "content-type": contentType } : {}),
     },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { body }),
   });
 }
 
@@ -74,7 +83,12 @@ export async function rigAdminJson(
   path: string,
   body?: unknown,
 ): Promise<unknown> {
-  const res = await rigFetch(call, method, path, body);
+  const res = await rigAdminFetch(
+    call,
+    method,
+    path,
+    body === undefined ? {} : { jsonBody: body },
+  );
   const text = await res.text();
   if (!res.ok) throw failure(method, path, res.status, text);
   return text ? JSON.parse(text) : null;
@@ -87,7 +101,12 @@ export async function mintRigToken(
   body: MintRequest,
   fetchFn: FetchImpl = fetch,
 ): Promise<MintedToken> {
-  const res = await rigFetch({ baseUrl, bearer, fetchFn }, "POST", "/v1/tokens", body);
+  const res = await rigAdminFetch(
+    { baseUrl, bearer, fetchFn },
+    "POST",
+    "/v1/tokens",
+    { jsonBody: body },
+  );
   const text = await res.text();
   if (!res.ok) throw new Error(`mint ${body.label}: ${res.status} ${text.slice(0, 200)}`);
   const minted = JSON.parse(text) as Partial<MintedToken>;
@@ -127,7 +146,7 @@ export async function deleteRigToken(
   opts: { allowMissing?: boolean } = {},
 ): Promise<void> {
   const path = `/v1/tokens/${encodeURIComponent(tokenId)}`;
-  const res = await rigFetch(call, "DELETE", path);
+  const res = await rigAdminFetch(call, "DELETE", path);
   const text = await res.text();
   if (res.ok) return;
   if (opts.allowMissing && res.status === 404) return;

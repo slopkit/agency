@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `git_push_branch` keeps a merge of the target branch. It pushed the merged files as an ordinary commit, so the merge request went on showing a conflict that was already resolved. A merge that conflicts in a file the push does not name is refused with the file's name.
+- A role's shell command returns when the command ends. Starting a server in the background could leave a subshell holding the output, and the role then waited for it without end.
 - Reading or writing agent memory with a token no longer deletes `~/.git-credentials`. On a person's own machine that file is theirs, and the memory code never wrote it.
 - Agent memory is created in the configured GitLab group only. When the token could not see that group, the first group a search found got the memory project instead; now the call fails and names the group.
 - A plan or spec title with a colon and quotes, such as `Fix: the "x" path`, stays as it is through sync. Each round trip put another backslash before every quote.
@@ -74,9 +76,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
 - Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
 - A merge or close no longer starts a session to find out about it. The merge wipes the merge request's sessions, so a wake sent shortly before looked silent, and the relay sent it again about two minutes later: a new session read everything, reported "already merged" and stayed, or "Dispatch to `<role>` failed" landed on the merged change. The relay now reads the merge request first and stops there. A mention on an already merged or closed one is still sent again.
+- `test-integration-main` waits for GitLab to report the branch it just pushed before creating the merge request. GitLab's cached branch list served `400 source_branch does not exist` for a branch that existed and reddened `main` eight times since 19 December: the old retry gave up after 20 to 57 seconds while the branch appeared 5.5 to 24 seconds later. A branch that never appears still fails the job at the deadline, naming the branch, the project and GitLab's last answer; any lookup error other than not-found fails at once.
 
 ### Security
 
+- `kit:ensure-identities` writes `KIT_TOKEN_OPERATOR` as a protected variable.
+  The operator owns the group, and only jobs on the default branch need its token.
 - The CI template (`agentic.yml`) no longer puts `GITLAB_TOKEN` in the address
   it installs agency from. It showed in the process list of shared shell
   runners, and npm wrote it into the cached `node_modules/.package-lock.json`.
