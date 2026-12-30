@@ -105,10 +105,6 @@ function commitAll(admin: string, message: string, date: string): void {
   git(
     admin,
     [
-      "-c",
-      "user.name=test",
-      "-c",
-      "user.email=test@example",
       "commit",
       "-m",
       message,

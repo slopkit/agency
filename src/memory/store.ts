@@ -9,7 +9,7 @@ import {
   resolveMemoryPath,
   scopeRoot,
 } from "./paths.ts";
-import { commitAndPush, type CommitResult, type MemoryRepo, type RunGit } from "./repo.ts";
+import { commitAndPush, type CommitResult, type MemoryRepo } from "./repo.ts";
 
 export type RunRg = (args: string[], cwd: string) => Promise<string>;
 
@@ -29,7 +29,6 @@ export async function memoryWrite(
     path: string;
     content: string;
     commitAndPush?: typeof commitAndPush;
-    runGit?: RunGit;
   },
 ): Promise<{ path: string } & CommitResult> {
   const rel = resolveMemoryPath(opts);
@@ -43,7 +42,6 @@ export async function memoryWrite(
     repo,
     message: `memory: update ${rel}`,
     role: opts.scope === "role" ? opts.role : undefined,
-    runGit: opts.runGit,
   });
   return { path: rel, ...result };
 }
@@ -86,8 +84,7 @@ export async function memoryList(
   const prefix = opts.prefix
     ? `${rootRel}/${opts.prefix.replace(/^\/+/, "")}`.replace(/\/+/g, "/")
     : undefined;
-  const listed = await listMarkdown(absRoot, repo.dir, prefix);
-  return listed;
+  return listMarkdown(absRoot, repo.dir, prefix);
 }
 
 export async function defaultRunRg(

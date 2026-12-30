@@ -80,8 +80,6 @@ export type CollectOptions = {
   token: string;
   /** Cap the number of projects read per request; newest first in GitLab. */
   maxProjects?: number;
-  /** Only read rounds for this many MRs (label events are one call each). */
-  maxRoundLookups?: number;
 };
 
 export type CollectResult = {
@@ -112,7 +110,7 @@ export async function collectInbox(
   }));
 
   const all = rows.flat();
-  let lookups = options.maxRoundLookups ?? 12;
+  let lookups = 12;
   await Promise.all(all.map(async (mr) => {
     if (!wantsRounds(mr.status) || lookups <= 0) return;
     lookups -= 1;

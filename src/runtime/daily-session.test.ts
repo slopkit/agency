@@ -168,7 +168,6 @@ describe("dispatchExitCode", () => {
 
   it("treats a verified-working turn as a result, not a failure", async () => {
     const { client } = fakeClient({
-      getByName: async () => ({ id: "day", agent: "a", status: "running" }),
       prompt: () => Promise.reject(httpError(524, "POST prompt session")),
     });
     const result: DailySessionResult = await dispatch(

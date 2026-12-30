@@ -200,9 +200,7 @@ export function nextAttempts(input: {
   results: readonly RedriveResult[];
   tonight: string;
 }): RedriveAttempt[] {
-  const held = new Set(
-    input.findings.map((finding) => redriveKey(redriveKeyOf(finding))),
-  );
+  const held = new Set(input.findings.map(redriveKey));
   const byKey = new Map<string, RedriveAttempt>();
   for (const attempt of input.previous) {
     const key = redriveKey(attempt);

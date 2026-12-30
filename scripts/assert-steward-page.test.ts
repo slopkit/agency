@@ -46,10 +46,8 @@ function base(codes: (number | Error)[], args: string[] = [], skewMs = 0) {
   const out = capture(skewMs);
   const env = { GITLAB_HOST: "gitlab.example", GITLAB_TOKEN: "t" };
   return {
-    codes,
     calls,
     out,
-    env,
     run: () =>
       run({
         args,

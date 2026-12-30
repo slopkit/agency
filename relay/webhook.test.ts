@@ -55,7 +55,6 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
   resumed: string[];
   getByName: string[];
   listCalls: number;
-  order: string[];
 } {
   const byName = new Map(
     existing.filter((s) => s.name).map((s) => [s.name as string, s]),
@@ -66,23 +65,19 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
   const deleted: string[] = [];
   const resumed: string[] = [];
   const getByName: string[] = [];
-  const order: string[] = [];
   const counters = { listCalls: 0 };
 
   const client = {
     async getByName(name: string) {
       getByName.push(name);
-      order.push("getByName");
       return byName.get(name) ?? null;
     },
     async list() {
       counters.listCalls += 1;
-      order.push("list");
       return [...byName.values()];
     },
     async create(input: CreateSessionInputWithEnv) {
       created.push(input);
-      order.push("create");
       const next = session({
         id: `sess-${created.length}`,
         name: input.name,
@@ -94,11 +89,9 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
     },
     async prompt(s: RuntimeSession, prompt: string) {
       prompted.push({ id: s.id, prompt });
-      order.push("prompt");
     },
     async resume(id: string) {
       resumed.push(id);
-      order.push("resume");
       const found = [...byName.values()].find((s) => s.id === id);
       if (!found) throw new Error(`resume ${id}: not found`);
       const next = { ...found, status: "idle" };
@@ -107,12 +100,10 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
     },
     async trigger(input: import("./dispatch.ts").TriggerInput) {
       triggered.push(input);
-      order.push("trigger");
       return { ok: true, status: 202, session: input.sessionName };
     },
     async delete(id: string) {
       deleted.push(id);
-      order.push("delete");
       for (const [name, s] of byName) {
         if (s.id === id || name === id) byName.delete(name);
       }
@@ -127,7 +118,6 @@ function mockRuntimeClient(existing: RuntimeSession[] = []): {
     deleted,
     resumed,
     getByName,
-    order,
     get listCalls() {
       return counters.listCalls;
     },
@@ -218,7 +208,6 @@ type HookResult = {
   resumed: string[];
   getByName: string[];
   listCalls: number;
-  order: string[];
 };
 
 const HOOK_ENV: NodeJS.ProcessEnv = {
@@ -227,6 +216,19 @@ const HOOK_ENV: NodeJS.ProcessEnv = {
   RIG_RUNTIME_URL: "https://rig.example",
   RIG_RUNTIME_TOKEN: "rig-token",
   KIT_WEBHOOK_TOKEN: "test-token",
+};
+
+/** A first wake on a clone of the default branch. */
+const freshWake: Pick<RelayDeps, "preflight" | "resolveClone"> = {
+  preflight: async (work) => ({
+    skip: false,
+    message: work.message,
+    priorSuccessAt: null,
+  }),
+  resolveClone: async () => ({
+    cloneUrl: "https://gitlab.example/g/p.git",
+    branch: "main",
+  }),
 };
 
 async function postHook(
@@ -240,15 +242,7 @@ async function postHook(
   const mock = mockRuntimeClient(existing);
   const handler = createRelayHandler(hookEnv, {
     client: mock.client,
-    preflight: async (work) => ({
-      skip: false,
-      message: work.message,
-      priorSuccessAt: null,
-    }),
-    resolveClone: async () => ({
-      cloneUrl: "https://gitlab.example/g/p.git",
-      branch: "main",
-    }),
+    ...freshWake,
     fetchPreviousNoteAuthor: async () => null,
     // The session index is a description write against GitLab. These cases are
     // about the wake, not the write, and no handler test may reach the network;
@@ -315,15 +309,7 @@ describe("createRelayHandler — webhook auth", () => {
       },
       {
         client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
+        ...freshWake,
         fetchPreviousNoteAuthor: async () => null,
         // No test may reach the network through the description write.
         recordSession: async () => {},
@@ -411,24 +397,10 @@ describe("createRelayHandler — async ack", () => {
       return { ok: true, status: 202, session: "sess" };
     };
     const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
-      },
+      HOOK_ENV,
       {
         client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
+        ...freshWake,
         fetchPreviousNoteAuthor: async () => null,
         // No test may reach the network through the description write.
         recordSession: async () => {},
@@ -974,42 +946,16 @@ describe("createRelayHandler — Rig dispatch", () => {
     expect(message).toContain("status::deploy-approved");
   });
 
-  it("posts a role-named failure note when an agent dispatch fails", async () => {
-    const postMrNote = vi.fn(async () => undefined);
-    const mock = mockRuntimeClient();
-    mock.client.trigger = async () => {
-      throw new Error("Rig 502");
-    };
-    const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
-      },
-      {
-        client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
-        postMrNote,
-      },
-    );
+  /** Deliver the label change that wakes the planner. */
+  async function draftHook(handler: ReturnType<typeof createRelayHandler>, id: number, iid: number) {
     const { req, res, done } = mockReqRes(
       {
         object_kind: "merge_request",
         project,
         object_attributes: {
           action: "update",
-          id: 2012,
-          iid: 22,
+          id,
+          iid,
           labels: [
             { title: "kit::task" },
             { title: "status::draft" },
@@ -1033,6 +979,23 @@ describe("createRelayHandler — Rig dispatch", () => {
     const result = await done;
     await handlerPromise;
     expect(result.status).toBe(204);
+  }
+
+  it("posts a role-named failure note when an agent dispatch fails", async () => {
+    const postMrNote = vi.fn(async () => undefined);
+    const mock = mockRuntimeClient();
+    mock.client.trigger = async () => {
+      throw new Error("Rig 502");
+    };
+    const handler = createRelayHandler(
+      HOOK_ENV,
+      {
+        client: mock.client,
+        ...freshWake,
+        postMrNote,
+      },
+    );
+    await draftHook(handler, 2012, 22);
     expect(postMrNote).toHaveBeenCalledWith({
       projectId: "42",
       mrIid: 22,
@@ -1049,63 +1012,19 @@ describe("createRelayHandler — Rig dispatch", () => {
     const mock = mockRuntimeClient();
     const streamEntriesSince = vi.fn(async () => 0);
     const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
-      },
+      HOOK_ENV,
       {
         client: mock.client,
         transcripts: { streamEntriesSince },
         silentWakeWindowMs: 0,
         sleep: async () => {},
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
+        ...freshWake,
         // No test may reach the network through the description write.
         recordSession: async () => {},
         postMrNote,
       },
     );
-    const { req, res, done } = mockReqRes(
-      {
-        object_kind: "merge_request",
-        project,
-        object_attributes: {
-          action: "update",
-          id: 2013,
-          iid: 23,
-          labels: [
-            { title: "kit::task" },
-            { title: "status::draft" },
-          ],
-        },
-        changes: {
-          labels: {
-            previous: [{ title: "kit::task" }],
-            current: [
-              { title: "kit::task" },
-              { title: "status::draft" },
-            ],
-          },
-        },
-      },
-      "POST",
-      "/hooks/gitlab",
-      { "x-gitlab-token": "test-token" },
-    );
-    const handlerPromise = handler(req, res);
-    const result = await done;
-    await handlerPromise;
-    expect(result.status).toBe(204);
+    await draftHook(handler, 2013, 23);
     // The check is scheduled; let the microtask queue drain it.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(streamEntriesSince).toHaveBeenCalled();
@@ -1450,24 +1369,10 @@ describe("createRelayHandler — Rig dispatch", () => {
     const ensureWebhook = vi.fn(async () => undefined);
     const mock = mockRuntimeClient();
     const handler = createRelayHandler(
-      {
-        GITLAB_TOKEN: "test-token",
-        GITLAB_HOST: "gitlab.example",
-        RIG_RUNTIME_URL: "https://rig.example",
-        RIG_RUNTIME_TOKEN: "rig-token",
-        KIT_WEBHOOK_TOKEN: "test-token",
-      },
+      HOOK_ENV,
       {
         client: mock.client,
-        preflight: async (work) => ({
-          skip: false,
-          message: work.message,
-          priorSuccessAt: null,
-        }),
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "main",
-        }),
+        ...freshWake,
         fetchPreviousNoteAuthor: async () => null,
         // No test may reach the network through the description write.
         recordSession: async () => {},
@@ -1685,7 +1590,7 @@ describe("createRelayHandler — Rig dispatch", () => {
     };
     // A second handler in the same process must not replace the ring the first
     // one writes into — every event it recorded would leave the dashboard.
-    const firstHandler = createRelayHandler(env, { eventLog: first });
+    createRelayHandler(env, { eventLog: first });
     expect(getRelayObservability().persisted).toBe(first);
     const secondHandler = createRelayHandler(env, { eventLog: first });
     expect(getRelayObservability().persisted).toBe(first);
@@ -1713,7 +1618,6 @@ describe("createRelayHandler — Rig dispatch", () => {
     // And the surviving ring is what reaches the first log.
     await getRelayObservability().flushed();
     expect(appended.map((e) => e.kind)).toEqual(["dispatch"]);
-    void firstHandler;
   });
 
   it("takes an injected log over one built earlier", async () => {
@@ -2308,10 +2212,6 @@ describe("createRelayHandler — operator subscriptions", () => {
   });
 });
 
-
-// ---------------------------------------------------------------------------
-// The operator start panel's routes (auth, start, lists, readiness).
-// ---------------------------------------------------------------------------
 
 describe("createRelayHandler — refused webhooks are named", () => {
   const refusedEvents = () =>
@@ -3443,7 +3343,6 @@ describe("createRelayHandler — a GitHub connection", () => {
     signatureSecret = "gh-secret",
   ) {
     const raw = JSON.stringify(body);
-    const { createHmac } = await import("node:crypto");
     const signature = "sha256=" +
       createHmac("sha256", signatureSecret).update(raw).digest("hex");
     const { req, res, done } = mockReqRes(raw, "POST", "/hooks/github", {

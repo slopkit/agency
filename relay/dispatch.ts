@@ -545,8 +545,7 @@ async function createStewardSession(
   const env = deps.env ?? process.env;
   const day = agencyStewardSessionDay({ env });
   const steward = stewardCreateSettings(work, env);
-  const host = deps.imageHost ?? "repo.slopkit.dev";
-  const agent = agencyImageRef(work.role, host);
+  const agent = agencyImageRef(work.role, deps.imageHost);
   relayLog(
     `create begin name=${name} agent=${agent} mode=${work.mode ?? "agent"} ` +
       `reason=${work.reason} ${promptMeta(prompt)}`,
@@ -648,8 +647,7 @@ async function createIndexerSession(
   lifecycle: SessionLifecycleDeps,
   name: string,
 ): Promise<RuntimeSession> {
-  const host = deps.imageHost ?? "repo.slopkit.dev";
-  const agent = agencyImageRef(work.role, host);
+  const agent = agencyImageRef(work.role, deps.imageHost);
   relayLog(
     `create begin name=${name} agent=${agent} mode=mention ` +
       `reason=${work.reason} ${promptMeta(prompt)}`,
@@ -859,11 +857,7 @@ export function operatorStartPrompt(
  */
 export async function startOperatorSession(
   input: OperatorStartInput,
-  deps: {
-    client: RuntimeApi;
-    mintControlToken?: (env: NodeJS.ProcessEnv, session: string) => Promise<string | undefined>;
-    refreshControlToken?: (env: NodeJS.ProcessEnv, session: { id: string; name: string }) => Promise<unknown>;
-  },
+  deps: Pick<DispatchDeps, "client" | "mintControlToken" | "refreshControlToken">,
 ): Promise<OperatorStartResult> {
   const id = assertConversationId(input.conversationId);
   const name = agencyOperatorSessionName(id);
@@ -884,9 +878,6 @@ export async function startOperatorSession(
     `start name=${name} project=${input.projectId} mr=${input.mrIid ?? "none"} ` +
       `${promptMeta(prompt)}`,
   );
-  // The live / parked / dead rule is the CLI's, shared rather than copied: a
-  // live session is prompted, a parked one resumed on its home (transcript
-  // survives), a dead one deleted before the recreate.
   const result = await dispatchOperatorStart({
     client: deps.client as unknown as Parameters<
       typeof dispatchOperatorStart

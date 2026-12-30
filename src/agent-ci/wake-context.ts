@@ -34,10 +34,6 @@ export const WAKE_PATIENCE: MrContextPatience = {
 
 /**
  * Read one merge request's context and decide whether this wake proceeds.
- *
- * The four shapes are the decision's inputs, unchanged: this function moved
- * from the decision's module, and nothing about what a wake decides changed
- * with it.
  */
 export async function gatherPreflight(args: {
   forge: Pick<Forge, "readChangeContext">;

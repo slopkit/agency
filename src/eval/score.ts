@@ -89,9 +89,8 @@ export const DEFAULT_TOKEN_RATIO_MAX = 0.6;
 export function compareArms(
   mapArm: ArmScore,
   grepArm: ArmScore,
-  opts: { tokenRatioMax?: number } = {},
 ): Verdict {
-  const max = opts.tokenRatioMax ?? DEFAULT_TOKEN_RATIO_MAX;
+  const max = DEFAULT_TOKEN_RATIO_MAX;
   const reasons: string[] = [];
   const accuracyOk = mapArm.accuracy >= grepArm.accuracy;
   if (!accuracyOk) {

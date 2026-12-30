@@ -210,6 +210,14 @@ export function webhookBody(input: {
   };
 }
 
+type GitLabIssueDetail = {
+  iid: number;
+  title?: string;
+  description?: string | null;
+  state?: string;
+  web_url?: string;
+};
+
 /**
  * Minimal GitLab REST helper for agency tools and CI.
  */
@@ -649,28 +657,10 @@ export class GitLabClient {
     return items;
   }
 
-  async getIssue(issueIid: number): Promise<{
-    iid: number;
-    title?: string;
-    description?: string | null;
-    state?: string;
-    web_url?: string;
-  }> {
-    return await this.request<{
-      iid: number;
-      title?: string;
-      description?: string | null;
-      state?: string;
-      web_url?: string;
-    }>("GET", `/issues/${issueIid}`, {
+  async getIssue(issueIid: number): Promise<GitLabIssueDetail> {
+    return await this.request<GitLabIssueDetail>("GET", `/issues/${issueIid}`, {
       error: `read issue #${issueIid}`,
-    }) as {
-      iid: number;
-      title?: string;
-      description?: string | null;
-      state?: string;
-      web_url?: string;
-    };
+    }) as GitLabIssueDetail;
   }
 
   async updateIssue(
@@ -1102,8 +1092,7 @@ export class GitLabClient {
    * The merge requests a commit belongs to, of any state.
    *
    * A squash merge links its single commit to the MR; a direct push links
-   * nothing. Five per page is plenty: a commit belongs to one MR in practice,
-   * and the sweep only asks whether the list is empty.
+   * nothing. The sweep only asks whether the list is empty.
    */
   async mergeRequestsForCommit(sha: string): Promise<GitLabMr[]> {
     const list = await this.request<GitLabMr[]>(

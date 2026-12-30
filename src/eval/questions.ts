@@ -105,8 +105,6 @@ export function generateQuestions(input: QuestionInput): Question[] {
     definition: Math.max(2, Math.round(count * 0.3)),
     reference: Math.max(2, Math.round(count * 0.27)),
     module: Math.max(2, Math.round(count * 0.27)),
-    config: Math.max(1, Math.round(count * 0.08)),
-    entry: 1,
   };
 
   const questions: Question[] = [];

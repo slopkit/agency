@@ -53,11 +53,10 @@ export function tokenProvider(
         ...(opts.fetchFn ? { fetchFn: opts.fetchFn } : {}),
       };
       let inner: (() => Promise<string>) | null = null;
-      const keyRef = tokenRef;
       source = async () => {
         if (!inner) {
-          const privateKey = await read(keyRef);
-          if (!privateKey) throw new Error(`GitHub App ${appId}: no private key at ${keyRef}`);
+          const privateKey = await read(tokenRef);
+          if (!privateKey) throw new Error(`GitHub App ${appId}: no private key at ${tokenRef}`);
           inner = installationTokenSource(
             base,
             { appId, privateKey },

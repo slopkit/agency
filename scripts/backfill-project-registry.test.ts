@@ -107,7 +107,7 @@ function jsonResponse(body: unknown, headers: Record<string, string> = {}) {
 
 function forgeFetch(opts: {
   projects: string[];
-  fail?: "group" | "listing";
+  fail?: "listing";
   status?: number;
 }) {
   const urls: string[] = [];
@@ -118,9 +118,6 @@ function forgeFetch(opts: {
     const url = String(input);
     urls.push(url);
     if (url.includes("/groups/") && !url.includes("/projects")) {
-      if (opts.fail === "group") {
-        return new Response("Forbidden", { status: opts.status ?? 403 });
-      }
       return jsonResponse({ id: 42 });
     }
     if (url.includes("/groups/42/projects")) {

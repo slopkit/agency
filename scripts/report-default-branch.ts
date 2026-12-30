@@ -469,12 +469,11 @@ export async function main({
     token: gitlabToken(env),
     fetchFn: fetchImpl,
   };
-  const token = api.token;
   const branch = env.CI_DEFAULT_BRANCH?.trim() || "main";
   const environment = flagValue(args, "environment") ||
     env.KIT_DEPLOY_ENVIRONMENT || "production";
 
-  if (!token || !project) {
+  if (!api.token || !project) {
     logError(
       "report-default-branch: no GITLAB_TOKEN or project id, cannot read the default branch",
     );

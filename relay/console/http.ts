@@ -117,11 +117,9 @@ export function sendJson(
 
 export function sendHtml(
   res: ServerResponse,
-  statusOrBody: number | string,
-  maybeBody?: string,
+  status: number,
+  body: string,
 ): void {
-  const status = typeof statusOrBody === "number" ? statusOrBody : 200;
-  const body = typeof statusOrBody === "number" ? maybeBody ?? "" : statusOrBody;
   replyHtml(res, status, body, CONSOLE_REPLY_HEADERS);
 }
 

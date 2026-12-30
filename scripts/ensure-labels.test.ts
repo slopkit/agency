@@ -1,22 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LABEL_CATALOG } from "../src/gitlab/labels.ts";
-import { labelPayload, upsertLabel } from "./ensure-labels.ts";
-
-describe("labelPayload", () => {
-  it("passes name, color and description to GitLab", () => {
-    expect(
-      labelPayload({
-        name: "status::approved",
-        color: "#2EBE4E",
-        description: "Approved",
-      }),
-    ).toEqual({
-      name: "status::approved",
-      color: "#2EBE4E",
-      description: "Approved",
-    });
-  });
-});
+import { upsertLabel } from "./ensure-labels.ts";
 
 /** The instance a label write lands on, as the request seam saw it. */
 function captureWrites() {

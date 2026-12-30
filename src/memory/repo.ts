@@ -315,15 +315,9 @@ export async function ensureMemoryRepo(opts: {
   return pending;
 }
 
-async function ensureMemoryRepoOnce(opts: {
-  cfg: MemoryGitlabConfig;
-  role: KitRole;
-  projectRoot?: string;
-  checkoutDir?: string;
-  fetchFn?: typeof fetch;
-  runGit?: RunGit;
-  seed?: boolean;
-}): Promise<MemoryRepo> {
+async function ensureMemoryRepoOnce(
+  opts: Parameters<typeof ensureMemoryRepo>[0],
+): Promise<MemoryRepo> {
   const runGit = opts.runGit ?? defaultRunGit;
   // On the layer backend the wiki is seeded and given its union merge rule by
   // slopkit/mem's migration; a project created here would have neither.

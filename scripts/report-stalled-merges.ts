@@ -165,10 +165,6 @@ async function walkOpenMergeRequests(
   log: (...args: unknown[]) => void,
 ): Promise<{ open: OpenMergeRequest[]; lanes: LaneCandidate[] }> {
   const rows = await client.listOpenMergeRequests("opened");
-  const open: OpenMergeRequest[] = rows.map((mr) => ({
-    iid: mr.iid,
-    labels: mr.labels,
-  }));
   const lanes: LaneCandidate[] = [];
   for (const mr of rows) {
     if (!isLaneCandidate(mr.labels)) continue;
@@ -184,7 +180,7 @@ async function walkOpenMergeRequests(
     }
     lanes.push({ iid: mr.iid, labels: mr.labels, clock, notes });
   }
-  return { open, lanes };
+  return { open: rows, lanes };
 }
 
 /**
