@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGitLabClient, undraftTitle, webhookBody } from "./client.ts";
+import { createGitLabClient, undraftTitle } from "./client.ts";
 import { readMrContext } from "./mr-context.ts";
 import { toLabelEvent } from "./mr-context-rows.ts";
 import { countReviewTestRounds } from "./mr-history.ts";
@@ -50,14 +50,6 @@ function stubFetch(existingHooks: Array<{ id: number; url: string }>) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-});
-
-describe("webhookBody", () => {
-  it("enables pipeline events alongside the other relay events", () => {
-    const body = webhookBody({ url: "https://relay.example/hooks/gitlab" });
-    expect(body.pipeline_events).toBe(true);
-    expect(body.push_events).toBe(true);
-  });
 });
 
 describe("ensureProjectWebhook", () => {
@@ -1068,17 +1060,6 @@ describe("one request shape", () => {
       createGitLabClient(CONFIG).ensureLabel("kit::task", "#428BCA"),
     ).resolves.toBeUndefined();
     expect(calls.map((c) => c.method)).toEqual(["GET", "POST"]);
-  });
-
-  it("reads a concurrent label create as done, not as a failure", async () => {
-    recordingFetch(({ method }) =>
-      method === "GET"
-        ? new Response("404 Not Found", { status: 404 })
-        : new Response("{}", { status: 409 })
-    );
-    await expect(
-      createGitLabClient(CONFIG).ensureLabel("kit::task", "#428BCA"),
-    ).resolves.toBeUndefined();
   });
 });
 

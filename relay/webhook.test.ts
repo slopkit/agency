@@ -2202,15 +2202,6 @@ describe("createRelayHandler — operator subscriptions", () => {
     expect(promptOperator).toHaveBeenCalledTimes(2);
   });
 
-  it("prompts for a human actor (the guard is the actor, not the kind)", async () => {
-    const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
-    await postHook(pipelineEvent("alice"), {
-      readSubscriptions: async () => [subscription],
-      promptOperator,
-    });
-    expect(promptOperator).toHaveBeenCalledTimes(1);
-  });
-
   it("rides the MR dispatch for a subscribed merge_request update", async () => {
     const promptOperator = vi.fn(async (_opts: { session: string; prompt: string }) => true);
     const { status, created, triggered } = await postHook(

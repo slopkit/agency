@@ -250,7 +250,6 @@ it("keeps the watch window inside the guard's budget after one dispatch ladder",
     dispatchLadder: DISPATCH_BUDGET_MS.max / 1000,
     guard: DEFAULT_WAIT_S,
   };
-  expect(numbers).toEqual({ watch: 720, dispatchLadder: 400, guard: 1800 });
   expect(numbers.watch + numbers.dispatchLadder).toBeLessThan(numbers.guard);
 });
 

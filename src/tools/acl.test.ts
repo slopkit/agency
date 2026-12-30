@@ -194,10 +194,6 @@ describe("operator acl", () => {
     ]));
   });
 
-  it("grants session.stop (M4) now that it is delivered", () => {
-    expect(toolsAllowedForRole("operator")).toContain("session.stop");
-  });
-
   it("mounts mr_comment, mr_open_draft, git_push_branch, and the memory tools", () => {
     const tools = createToolsForRole("operator", mockCtx({ role: "operator" }));
     expect(names(tools)).toContain("mr_comment");

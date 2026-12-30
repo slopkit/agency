@@ -117,6 +117,9 @@ merge-request-meta:
 test-node:
   extends: .test_node
   stage: test
+  # Starts with protector-check on a merge request instead of waiting for it.
+  # It is here because GitLab ignores an empty `needs` inside a rule.
+  needs: []
   script:
     # On a merge request the gate tests the merge, not the branch tip: the
     # target branch is merged into this checkout before anything is installed,
@@ -170,7 +173,14 @@ test-node:
     # green five minutes after 17411 had caught `main` failing to typecheck.
     # The heavy jobs keep their path gates; only this one is cheap enough to
     # run unconditionally, and only this one is what the break would have hit.
+    # It waits for the checks here, because the deploy and publish jobs need
+    # only this one.
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      needs: &checks_first
+        - job: agent-docs
+          optional: true
+        - job: protector-check
+          optional: true
 
 # Flake checks are otherwise unrun: the merge request dry run
 # (`kit-publish-dry-run`) builds agency-developer only, and nothing builds a
@@ -187,6 +197,7 @@ test-node:
 flake-checks:
   extends: .test_node
   stage: test
+  needs: []
   # The five checks below pull the agent images in through their layer
   # derivations, so a change to the agency package rebuilds every role's home.
   # On a cold store that exceeds the one-hour default and the job is killed at
@@ -206,6 +217,7 @@ flake-checks:
         # lockfile-only MR skips the check that would catch it.
         - package-lock.json
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"
+      needs: *checks_first
       changes: *flake_check_paths
 
 # Download `rig`, compose/publish agency-* images to repo.slopkit.dev.

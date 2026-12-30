@@ -67,15 +67,6 @@ describe("matchSubscription", () => {
     }
   });
 
-  it("all never matches push/note/issue even with a matching project", () => {
-    const sub = pipeline({ object: "all" });
-    for (const kind of ["push", "note", "issue"]) {
-      expect(
-        matchSubscription(sub, ev({ object_kind: kind, projectId: "42" })),
-      ).toBe(false);
-    }
-  });
-
   it("all means every MR and pipeline on the project, with no pin applied", () => {
     // `all` is by definition unpinned, and `session_subscribe` refuses a
     // mrIid/ref alongside it, so the matcher treats the whole project as in

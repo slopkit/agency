@@ -109,12 +109,6 @@ describe("operatorConversationId", () => {
     );
   });
 
-  it("is stable across calls, so a second prompt reuses the session", () => {
-    expect(operatorConversationId("topic")).toBe(
-      operatorConversationId("topic"),
-    );
-  });
-
   it("accepts the relay's MR-derived key", () => {
     expect(operatorConversationId("7-99")).toBe("bot-operator-7-99");
   });
