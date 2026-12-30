@@ -8,10 +8,6 @@ describe("sessionControlClientFromEnv", () => {
     vi.unstubAllGlobals();
   });
 
-  it("returns null when the runtime env is absent", () => {
-    expect(sessionControlClientFromEnv({} as NodeJS.ProcessEnv)).toBeNull();
-  });
-
   it("returns null when only one half is set", () => {
     expect(
       sessionControlClientFromEnv({

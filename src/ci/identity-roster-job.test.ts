@@ -12,10 +12,6 @@ describe("identity-roster CI job", () => {
   const start = ci.indexOf("\nidentity-roster:");
   const job = start < 0 ? "" : ci.slice(start, ci.indexOf("\n# ", start + 1));
 
-  it("exists", () => {
-    expect(job).not.toBe("");
-  });
-
   it("is schedule-only, gated by KIT_RUN_MAINTENANCE", () => {
     expect(job).toContain(
       'if: $CI_PIPELINE_SOURCE == "schedule" && $KIT_RUN_MAINTENANCE == "1"',

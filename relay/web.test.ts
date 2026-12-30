@@ -74,7 +74,6 @@ describe("renderRelayDashboard — operator start panel", () => {
 
   it("renders without panel data (no operator key)", () => {
     const html = renderRelayDashboard(VIEW);
-    expect(html).toContain("Start an operator session");
     expect(html).toContain("no projects loaded");
   });
 

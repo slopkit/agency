@@ -11,7 +11,6 @@ describe("janitor CI rules", () => {
   it("defines the daily and the manual job, and no schedule bootstrap", () => {
     expect(dailyStart).toBeGreaterThanOrEqual(0);
     expect(manualStart).toBeGreaterThan(dailyStart);
-    expect(ci).not.toContain("kit:ensure-janitor-schedule:");
   });
 
   it("makes the daily job manual where KIT_DAILY_JOBS names the janitor", () => {

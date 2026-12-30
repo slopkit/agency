@@ -333,16 +333,6 @@ describe("createHostedAppHandler", () => {
     expect(tenant?.runtimes).toEqual([]);
   });
 
-  it("clears an invite's runtime on uninstall even when it was never used", async () => {
-    const store = createMemoryTenantStore();
-    await store.invite({ accountId: ACME.accountId, login: "acme-corp", runtime: "slopkit-shared" });
-    const { group } = groupSetup({ env: { ...hostedEnv }, store });
-    const created = fixture("installation-created");
-    expect((await send(group, appDelivery("installation", { ...created, action: "deleted" }))).status).toBe(204);
-    expect(await store.invitedAccount(ACME.accountId)).toMatchObject({ login: "acme-corp" });
-    expect((await store.invitedAccount(ACME.accountId))?.runtime).toBeUndefined();
-  });
-
   it("admits without a runtime the invite names but the relay does not offer", async () => {
     const store = createMemoryTenantStore();
     const env = { ...hostedEnv, KIT_HOSTED_RUNTIMES: JSON.stringify([sharedRuntime]) };

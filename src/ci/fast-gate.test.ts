@@ -26,11 +26,6 @@ const DEFAULT_BRANCH_RULE =
   '- if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "schedule"';
 
 describe("the fast gate runs on the tree that landed", () => {
-  it("is a job with rules", () => {
-    expect(FAST).not.toBe("");
-    expect(FAST).toContain("rules:");
-  });
-
   it("runs on every non-schedule default-branch push, path list or not", () => {
     const index = FAST.indexOf(DEFAULT_BRANCH_RULE);
     expect(index).toBeGreaterThan(-1);

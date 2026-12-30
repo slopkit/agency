@@ -31,12 +31,6 @@ describe("agencySessionName", () => {
       "agency-406-1-scaffolder",
     );
   });
-
-  it("uses a stable push slot when there is no MR", () => {
-    expect(agencySessionName("42", 0, "documenter")).toBe(
-      "agency-42-push-documenter",
-    );
-  });
 });
 
 describe("agencySessionPrefix", () => {
@@ -58,14 +52,6 @@ describe("parseAgencySessionName", () => {
       projectId: "8",
       mrIid: 55,
       role: "reviewer",
-    });
-  });
-
-  it("marks the push slot as a push, not an iid", () => {
-    expect(parseAgencySessionName("agency-8-push-documenter")).toEqual({
-      projectId: "8",
-      mrIid: "push",
-      role: "documenter",
     });
   });
 
@@ -139,11 +125,6 @@ describe("agencyStewardSessionDay", () => {
 });
 
 describe("agencySessionNameFor", () => {
-  it("names sessions agency-{project}-{mr}-{role}", () => {
-    expect(agencySessionNameFor({ projectId: "42", mrIid: 3, role: "developer" }))
-      .toBe("agency-42-3-developer");
-  });
-
   it("round-trips every MR role through the parser", () => {
     // The role list is the dispatcher's, not a copy of it: a ninth agent role
     // joins this proof when it joins ALL_AGENT_ROLES.

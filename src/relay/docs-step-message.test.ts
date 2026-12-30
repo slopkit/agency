@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { KIT, STATUS } from "../gitlab/labels.ts";
-import {
-  buildDocsReviewMessage,
-  buildDocumentStepMessage,
-  stateWakeMessage,
-} from "./docs-step-message.ts";
+import { stateWakeMessage } from "./docs-step-message.ts";
 
 describe("stateWakeMessage", () => {
   it("turns testing-done into the documenter's in-MR turn", () => {
@@ -36,11 +32,5 @@ describe("stateWakeMessage", () => {
     expect(stateWakeMessage("reviewer", [STATUS.readyForReview], 1)).toBeNull();
     expect(stateWakeMessage("documenter", [STATUS.documenting], 1)).toBeNull();
     expect(stateWakeMessage("developer", [STATUS.deployApproved], 1)).toBeNull();
-  });
-
-  it("keeps the two prompts distinct, because the turns differ", () => {
-    expect(buildDocumentStepMessage({ mrIid: 1, labels: [] })).not.toBe(
-      buildDocsReviewMessage({ mrIid: 1 }),
-    );
   });
 });

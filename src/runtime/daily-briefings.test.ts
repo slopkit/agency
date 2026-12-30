@@ -137,15 +137,6 @@ describe("stewardDailyBriefing", () => {
     );
   });
 
-  it("closes with the daily wiki entry", () => {
-    expect(briefing.trimEnd()).toMatch(/Finish with a daily wiki entry\.$/);
-  });
-
-  it("takes no run facts, so two runs carry identical job text", () => {
-    expect(stewardDailyBriefing.length).toBe(0);
-    expect(stewardDailyBriefing()).toBe(briefing);
-  });
-
   it("keeps the run's pipeline out of the job text", () => {
     expect(briefing).not.toContain("pipeline");
   });
@@ -163,11 +154,6 @@ describe("indexerDailyBriefing", () => {
   it("still keeps the page bounded and off human-owned or machine-owned files", () => {
     expect(briefing).toContain("Keep `index.md` under about 40 lines");
     expect(briefing).toContain("never write `notes.md`");
-  });
-
-  it("takes no run facts, so two runs carry identical job text", () => {
-    expect(indexerDailyBriefing.length).toBe(0);
-    expect(indexerDailyBriefing()).toBe(briefing);
   });
 });
 

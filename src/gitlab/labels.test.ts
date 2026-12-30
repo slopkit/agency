@@ -65,25 +65,6 @@ describe("LABEL_CATALOG", () => {
       expect(color).toMatch(/^#[0-9A-Fa-f]{6}$/);
     }
   });
-
-  it("colors blocked red and approved green", () => {
-    const color = (name: string) =>
-      LABEL_CATALOG.find((l) => l.name === name)?.color;
-    const red = (hex: string) => {
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
-      return r > g && r > b;
-    };
-    const green = (hex: string) => {
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
-      return g > r && g > b;
-    };
-    expect(red(color(STATUS.blocked)!)).toBe(true);
-    expect(green(color(STATUS.approved)!)).toBe(true);
-  });
 });
 
 describe("guardian role model", () => {

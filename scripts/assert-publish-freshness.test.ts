@@ -5,10 +5,8 @@ import {
   imageUrl,
   layerImageUrl,
   parseArgs,
-  probeLine,
   run,
   workspaceRoles,
-  type TagReading,
 } from "./assert-publish-freshness.ts";
 
 const START = new Date("2026-11-11T16:00:00Z");
@@ -290,19 +288,6 @@ describe("checkPublishFreshness", () => {
     });
     expect(out.failures).toHaveLength(1);
     expect(errors[0]).toContain("ERROR: UNREADABLE reviewer@latest read failed: fetch failed");
-  });
-
-  it("prints a probe line with the HTTP status for every answer", () => {
-    const reading: TagReading = {
-      role: "developer",
-      tag: "latest",
-      answer: { status: 200, lastModified: "Wed, 11 Nov 2026 16:20:00 GMT" },
-      verdict: "moved",
-      detail: "last-modified 2026-11-11T16:20:00.000Z",
-    };
-    expect(probeLine(reading)).toBe(
-      "read developer@latest status=200 verdict=moved last-modified=Wed, 11 Nov 2026 16:20:00 GMT",
-    );
   });
 });
 

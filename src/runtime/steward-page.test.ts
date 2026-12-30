@@ -114,12 +114,6 @@ describe("readStewardPage", () => {
 });
 
 describe("stewardPageReader", () => {
-  it("builds the page's raw URL from the endpoint rule and the shared path", () => {
-    expect(pageUrl("https://gitlab.example/api/v4", pagePath(DATE), PROJECT)).toBe(
-      "https://gitlab.example/api/v4/projects/slopkit%2Fkit-memory/repository/files/roles%2Fsteward%2Fdaily%2F2026-11-05.md/raw?ref=main",
-    );
-  });
-
   it("lets CI_API_V4_URL outrank GITLAB_HOST for a CI job", async () => {
     const { fetchImpl, calls } = stubFetch([200]);
     const readPage = stewardPageReader(

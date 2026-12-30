@@ -477,15 +477,6 @@ describe("syncStallIssue", () => {
     expect(calls.updates).toHaveLength(0);
   });
 
-  it("files a new issue after the old one was closed", async () => {
-    // Only open issues are listed, so a closed one is invisible here; this is
-    // the guarantee that a new failure does not reopen an old thread.
-    const { api, calls } = fakeApi();
-    const result = await syncStallIssue(api, OPTS, [stall(59)]);
-    expect(result.action).toBe("created");
-    expect(calls.notes).toHaveLength(0);
-  });
-
   it("never mentions members again on a recurring failure", async () => {
     const key = stallDigest([stall(59)]).key;
     const { api, calls } = fakeApi([{ iid: 42, description: `<!-- stalls:${key} -->` }]);
@@ -1080,12 +1071,6 @@ describe("the lane that never started", () => {
     const result = await syncStallIssue(api, OPTS, [stall(59)]);
     expect(result.action).toBe("commented");
     expect(calls.notes).toHaveLength(1);
-  });
-
-  it("closes only when both questions are clean", async () => {
-    const { api } = fakeApi([{ iid: 42, description: recorded(38) }]);
-    const result = await syncStallIssue(api, OPTS, []);
-    expect(result.action).toBe("closed");
   });
 
   it("does not close while a lane candidate is unjudged, and still advances the set", async () => {

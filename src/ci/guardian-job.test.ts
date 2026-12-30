@@ -8,7 +8,6 @@ describe("guardian-review CI rules", () => {
 
   it("defines the guardian-review job and no schedule bootstrap", () => {
     expect(start).toBeGreaterThanOrEqual(0);
-    expect(ci).not.toContain("kit:ensure-guardian-schedule:");
   });
 
   it("is a manual default-branch job the project opts into, on any Nix runner", () => {

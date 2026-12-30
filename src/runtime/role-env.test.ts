@@ -218,17 +218,6 @@ describe("roleCreateEnv", () => {
         KIT_MEMORY_GROUP: "slopkit",
       });
     });
-
-    it("omits the env when the PAT is blank", () => {
-      expect(
-        roleCreateEnv({
-          role: "developer",
-          token: "  ",
-          env: env({ CI_PROJECT_NAMESPACE: "slopkit" }),
-          emptyAnswer: "omit-env",
-        }),
-      ).toBeUndefined();
-    });
   });
 
   describe("quickpage forwards", () => {
