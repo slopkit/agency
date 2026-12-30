@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `git_push_branch` keeps a merge of the target branch. It pushed the merged files as an ordinary commit, so the merge request went on showing a conflict that was already resolved. A merge that conflicts in a file the push does not name is refused with the file's name.
+- A role's shell command returns when the command ends. Starting a server in the background could leave a subshell holding the output, and the role then waited for it without end.
 - Reading or writing agent memory with a token no longer deletes `~/.git-credentials`. On a person's own machine that file is theirs, and the memory code never wrote it.
 - Agent memory is created in the configured GitLab group only. When the token could not see that group, the first group a search found got the memory project instead; now the call fails and names the group.
 - A plan or spec title with a colon and quotes, such as `Fix: the "x" path`, stays as it is through sync. Each round trip put another backslash before every quote.
