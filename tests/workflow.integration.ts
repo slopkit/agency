@@ -43,6 +43,7 @@ import {
   branchWaitDecision,
   type BranchLookupAnswer,
   commitFromAgentRole,
+  createOnceBranchIsSeen,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentReportNote,
@@ -228,8 +229,8 @@ async function lookupBranch(path: string): Promise<BranchLookupAnswer> {
  * for a merge request from it. GitLab's branch list is cached, so a create
  * sent straight after the push can answer `400 source_branch does not exist`
  * while the branch is already in the repository (5.5 to 24 seconds behind in
- * the 2026-12 failures). The lookup is read-only and repeatable and the merge
- * request is created once, after the branch is reported present.
+ * the 2026-12 failures). The lookup is read-only and repeatable. The create can
+ * still refuse the branch after it, which `createMergeRequest` waits out.
  */
 async function waitForBranchVisible(
   projectId: number,
@@ -262,10 +263,20 @@ async function createMergeRequest(
   projectId: number,
   body: Record<string, unknown>,
 ): Promise<{ id: number; iid: number; web_url: string }> {
-  return await apiJson(`/projects/${projectId}/merge_requests`, {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  return await createOnceBranchIsSeen(
+    () =>
+      apiJson(`/projects/${projectId}/merge_requests`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+    {
+      timeoutMs: 5 * 60_000,
+      intervalMs: 15_000,
+      label: `merge request from ${String(body.source_branch)}`,
+      onError: (error, elapsed) =>
+        console.log(`  ${errorMessage(error)} (${Math.round(elapsed / 1000)}s)`),
+    },
+  );
 }
 
 async function ensureLabel(projectId: number, name: string, color: string) {
