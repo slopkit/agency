@@ -169,6 +169,8 @@ function runShell(
       if (target === "stdout") stdout += chunk;
       else stderr += chunk;
       if (stdout.length + stderr.length > MAX_OUTPUT_CHARS) {
+        // Past the end of the command there is only the wait to give up.
+        if (exited) return stopWaiting();
         truncated = true;
         signalGroup(child, "SIGTERM");
       }

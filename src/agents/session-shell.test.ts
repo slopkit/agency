@@ -80,6 +80,13 @@ describe("sessionShell", () => {
     expect(result.exitCode).toBe(3);
   });
 
+  it("does not stop a background process that floods the output after the end", async () => {
+    const result = await (await shell()).exec("yes & echo $! > yes.pid");
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe(BACKGROUND_NOTE);
+    expect(alive(await pidIn("yes.pid"))).toBe(true);
+  });
+
   it("keeps the result and the background process when the time limit falls in the wait", async () => {
     // As Flue's bash tool calls it: the caller's signal carries the same limit.
     const result = await (await shell()).exec(

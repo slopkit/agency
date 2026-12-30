@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,7 +58,7 @@ function input(over: Partial<MergePushInput> = {}): MergePushInput {
   return {
     root: checkout,
     branch: "task",
-    targetBranch: async () => "main",
+    destination: async () => ({ target: "main", own: false }),
     commitMessage: "Merge main into task",
     paths: ["shared.txt"],
     removals: [],
@@ -214,6 +214,65 @@ describe("pushLocalMerge", () => {
     await expectMerged();
   });
 
+  it.each([
+    ["in progress", false],
+    ["committed", true],
+  ])("pushes a second merge from a detached HEAD (%s)", async (_, committed) => {
+    const seed = join(base, "seed");
+    // Newer than the work on `task`, so that git names main's commit first
+    // when it looks for what both sides share.
+    await writeFile(join(seed, "clean.txt"), "later\n");
+    const later = await runProcess("git", [
+      "-c", "user.name=Test", "-c", "user.email=test@example.com",
+      "-c", "commit.gpgsign=false", "commit", "-qam", "main, an hour later",
+    ], seed, {
+      env: { ...process.env, GIT_COMMITTER_DATE: `${Math.floor(Date.now() / 1000) + 3600} +0000` },
+    });
+    expect(later.code).toBe(0);
+    await git(seed, "push", "-q", "origin", "main");
+    await git(checkout, "fetch", "-q");
+    await git(checkout, "checkout", "-q", "--detach");
+    await mergeMain();
+    await git(checkout, "commit", "-qam", "local merge");
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await commit(seed, { "shared.txt": "main again\n" }, "main moves again");
+    await git(seed, "push", "-q", "origin", "main");
+    await git(checkout, "fetch", "-q");
+    await mergeMain("both again\n");
+    if (committed) await git(checkout, "commit", "-qam", "second local merge");
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await expectMerged();
+    expect(await show("shared.txt")).toBe("both again");
+  });
+
+  it("takes the session's own branch without any shared work", async () => {
+    await git(checkout, "checkout", "-q", "--detach", "origin/main~1");
+    await commit(checkout, { "shared.txt": "task\n", "task.txt": "t\n" }, "same work, local");
+    await mergeMain();
+    expect(await pushLocalMerge(input())).toBeNull();
+    const own = async () => ({ target: "main", own: true });
+    expect(await pushLocalMerge(input({ destination: own }))).not.toBeNull();
+    await expectMerged();
+  });
+
+  it("pushes a conflicted symlink, also one that leads nowhere", async () => {
+    await git(checkout, "merge", "origin/main").catch(() => "");
+    await rm(join(checkout, "shared.txt"));
+    await symlink("nowhere", join(checkout, "shared.txt"));
+    expect(await pushLocalMerge(input())).not.toBeNull();
+    await expectMerged();
+    expect(await git(remote, "ls-tree", "task", "shared.txt")).toMatch(/^120000 /);
+  });
+
+  it("refuses markers in a file that conflicts only in the checkout", async () => {
+    const other = join(base, "other");
+    await git(base, "clone", "-q", "-b", "task", remote, other);
+    await commit(other, { "shared.txt": "main\n" }, "main's text, sent through the API");
+    await git(other, "push", "-q", "origin", "task");
+    await git(checkout, "merge", "origin/main").catch(() => "");
+    await expect(pushLocalMerge(input())).rejects.toThrow(/conflict markers/);
+  });
+
   it("knows its own branch when the checkout never had the pushed commits", async () => {
     // The role worked from main and sent everything through the API.
     await git(checkout, "checkout", "-qB", "task", "origin/main~1");
@@ -227,9 +286,9 @@ describe("pushLocalMerge", () => {
     await writeFile(join(checkout, "shared.txt"), "edit\n");
     let asked = false;
     const result = await pushLocalMerge(input({
-      targetBranch: async () => {
+      destination: async () => {
         asked = true;
-        return "main";
+        return { target: "main", own: true };
       },
     }));
     expect(result).toBeNull();

@@ -24,7 +24,12 @@ export type MergePushInput = {
   root: string;
   branch: string;
   /** Read only when the checkout holds an unpushed merge. */
-  targetBranch: () => Promise<string>;
+  destination: () => Promise<{
+    /** The branch that `branch` is meant to merge into. */
+    target: string;
+    /** Whether `branch` is the one this session works on. */
+    own: boolean;
+  }>;
   commitMessage: string;
   paths: readonly string[];
   removals: readonly string[];
@@ -112,10 +117,11 @@ async function mergeBase(root: string, a: string, b: string): Promise<string | n
 }
 
 /**
- * Whether a merge made on `into` belongs to `branch`. A role can push one file
- * to another branch, and that must not bring `main` along. The checkout may be
- * on a detached HEAD, and may lack commits it sent through the API, so either
- * the branch name or shared work will do.
+ * Whether a merge made on `into` belongs to `branch`, when that is not the
+ * session's own branch. A role can push one file to another branch, and that
+ * must not bring `main` along. The checkout may be on a detached HEAD, and may
+ * lack commits it sent through the API, so either the branch name or shared
+ * work will do.
  */
 async function madeFor(
   input: MergePushInput,
@@ -126,8 +132,13 @@ async function madeFor(
   const { root, branch } = input;
   const current = await git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   if (current.code === 0 && current.stdout.trim() === branch) return true;
-  const shared = await mergeBase(root, into, tip);
-  return shared !== null && !(await isAncestor(root, shared, target));
+  // All of them: after a first merge was pushed, the two sides share both the
+  // old work and the old target commit, and git may name either one first.
+  const shared = await git(root, ["merge-base", "--all", into, tip]);
+  for (const commit of shared.stdout.split("\n").filter(Boolean)) {
+    if (!(await isAncestor(root, commit, target))) return true;
+  }
+  return false;
 }
 
 /**
@@ -142,7 +153,7 @@ export async function pushLocalMerge(
   const merges = await localMerges(root);
   if (merges.length === 0) return null;
 
-  const target = await input.targetBranch();
+  const { target, own } = await input.destination();
   const network = async (args: string[]): Promise<void> => {
     const result = await withAskpass(
       root,
@@ -166,7 +177,7 @@ export async function pushLocalMerge(
   for (const { commit, into } of merges) {
     const base = await mergeBase(root, commit, targetRef);
     if (!base || await isAncestor(root, base, tip)) continue;
-    if (!(await madeFor(input, into, tip, targetRef))) continue;
+    if (!own && !(await madeFor(input, into, tip, targetRef))) continue;
     if (!merged || await isAncestor(root, merged, base)) merged = base;
   }
   if (!merged) return null;
@@ -195,12 +206,14 @@ async function mergedTree(
   merged: string,
 ): Promise<string> {
   const { root } = input;
+  const links = new Set<string>();
   for (const path of input.paths) {
     // `git add` would take a directory whole, ignored files such as `.env` too.
     const entry = await lstat(join(root, path));
     if (!entry.isFile() && !entry.isSymbolicLink()) {
       throw new Error(`${path} is not a file. Name each file in \`paths\`.`);
     }
+    if (entry.isSymbolicLink()) links.add(posix.normalize(path));
   }
   const paths = input.paths.map((path) => posix.normalize(path));
   const removals = input.removals.map((path) => posix.normalize(path));
@@ -218,7 +231,12 @@ async function mergedTree(
         "Resolve each one and add it to `paths`, or to `removals` when it should be gone.",
     );
   }
-  for (const path of conflicts.filter((conflict) => paths.includes(conflict))) {
+  // The checkout can conflict where the branch does not, when the branch got
+  // the target's text through the API.
+  const unmerged = await gitOk(root, ["diff", "--name-only", "--diff-filter=U", "-z", "--no-relative"]);
+  const conflicted = new Set([...conflicts, ...unmerged.split("\0")]);
+  for (const path of paths) {
+    if (!conflicted.has(path) || links.has(path)) continue;
     if (CONFLICT_MARKER.test(await readFile(join(root, path), "utf8"))) {
       throw new Error(`${path} still has conflict markers. Resolve it, then push again.`);
     }

@@ -636,7 +636,10 @@ export async function pushBranch(
     const merge = await pushLocalMerge({
       root,
       branch,
-      targetBranch: () => targetBranchOf(ctx, branch),
+      destination: async () => ({
+        target: await targetBranchOf(ctx, branch),
+        own: await resolvePushBranch(ctx) === branch,
+      }),
       commitMessage: data.commitMessage,
       paths,
       removals,
