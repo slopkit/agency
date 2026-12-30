@@ -85,8 +85,8 @@ echo ""
 LOG_DIR="/tmp/ci-logs-$PIPELINE_ID"
 mkdir -p "$LOG_DIR"
 
-# Get all jobs and save their logs
-JOBS=$(glab api "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs" 2>/dev/null | strip_glab_notice | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
+# Get all jobs, page by page, and save their logs
+JOBS=$(glab api --paginate "projects/$PROJECT_ENCODED/pipelines/$PIPELINE_ID/jobs?per_page=100" 2>/dev/null | strip_glab_notice | jq -r '.[] | "\(.id)\t\(.name)\t\(.status)"')
 
 echo "Job Summary:"
 echo "----------------------------------------"

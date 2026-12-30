@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- `scripts/wait-ci.sh` lists every job of a pipeline and saves its log. It read the first 20 only, so a failed job after those was not named.
 - A merge no longer drops the image publish of the merge before it. A push to `main` cancelled the running `main` pipeline, and when it changed no image inputs itself, nothing published the images of the cancelled one until the next image change. A push to `main` now lets earlier pipelines finish, and an older pipeline that publishes last writes its commit tag only, so `latest` stays at the newest commit.
 - A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
 - A green pipeline on a deploy-approved merge request wakes the role that may merge it: the janitor on a `kit::refactor`, the guardian on its `kit::spec` + `kit::protector` spec. The relay woke the developer for both; on a refactor `mr_merge` refuses the developer, so that session was wasted, and the merge request waited for a person when the janitor had already stopped.
