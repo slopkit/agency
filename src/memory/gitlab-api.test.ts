@@ -150,6 +150,29 @@ describe("ensureMemoryProject", () => {
     const p = await ensureMemoryProject(cfg, fetchFn as typeof fetch);
     expect(p.id).toBe(11);
   });
+
+  it("creates nothing when the search only finds other groups", async () => {
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      if (u.includes("/namespaces")) {
+        return new Response(
+          JSON.stringify([
+            { id: 4, path: "dev-agency-old", full_path: "dev-agency-old" },
+            { id: 5, path: "dev-agency", full_path: "somebody/dev-agency" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (init?.method === "POST") {
+        return new Response(JSON.stringify({ id: 11 }), { status: 201 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    await expect(ensureMemoryProject(cfg, fetchFn as typeof fetch)).rejects.toThrow(
+      "Namespace dev-agency not found",
+    );
+    expect(fetchFn.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  });
 });
 
 describe("memory on GitHub", () => {
