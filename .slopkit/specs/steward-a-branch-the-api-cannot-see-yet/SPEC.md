@@ -57,7 +57,7 @@ the last answer GitLab gave.
 
 ## Delivery shape
 
-- Size: small
+- Size: tiny
 - Shape: single-task
 - Rationale: one wait in the integration harness; no product code, no configuration, no new
   surface.
