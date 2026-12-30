@@ -2967,6 +2967,7 @@ describe("createRelayHandler — pipeline wakes", () => {
     return {
       readMr: async () => ({ id: 7712, labels, state: "open" }),
       readMrPipelines: async () => pipelines,
+      readRunJobs: async () => [{ status: "failed" }],
     };
   }
 
@@ -3013,6 +3014,57 @@ describe("createRelayHandler — pipeline wakes", () => {
     );
     expect(triggered).toHaveLength(1);
     expect(String(triggered[0]?.payload.message)).toContain("pipeline failed");
+  });
+
+  it("wakes nobody for a failed pipeline with no failed job", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { triggered } = await postHook(
+        pipelineEvent("failed"),
+        {
+          ...pipelineDeps(
+            ["kit::task", "status::in-progress"],
+            [{ status: "failed" }],
+          ),
+          readRunJobs: async () => [{ status: "success" }],
+        },
+      );
+      expect(triggered).toEqual([]);
+      expect(log).toHaveBeenCalledWith(
+        "relay: pipeline project=42 mr=!12 status=failed " +
+          "wake=false reason=no_failed_job",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("wakes once for a failed job and once when the job read fails", async () => {
+    const failedJob = await postHook(
+      pipelineEvent("failed"),
+      {
+        ...pipelineDeps(
+          ["kit::task", "status::in-progress"],
+          [{ status: "failed" }],
+        ),
+        readRunJobs: async () => [{ status: "failed" }],
+      },
+    );
+    expect(failedJob.triggered).toHaveLength(1);
+
+    const unreadable = await postHook(
+      pipelineEvent("failed"),
+      {
+        ...pipelineDeps(
+          ["kit::task", "status::in-progress"],
+          [{ status: "failed" }],
+        ),
+        readRunJobs: async () => {
+          throw new Error("500 second page");
+        },
+      },
+    );
+    expect(unreadable.triggered).toHaveLength(1);
   });
 
   it("wakes the developer on a failure while the MR still says ready", async () => {

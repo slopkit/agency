@@ -9,6 +9,7 @@
  * `noStep` in the OpenCode path. Keep the `step` parameter last.
  */
 import { withRoleMarker } from "../../forge/note-role.ts";
+import { judgeRunFromForge } from "../../forge/ci-failure.ts";
 import { errorMessage } from "../../errors.ts";
 import { constants } from "node:fs";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
@@ -909,12 +910,19 @@ export async function merge(
       pipeline.status !== "skipped" && pipeline.status !== "manual"
     );
     if (latest && latest.status !== "success") {
-      return {
-        merged: false,
-        reason: "pipeline_not_green",
-        pipelineStatus: latest.status,
-        webUrl: latest.url ?? "",
-      };
+      // A verdict posted as a commit status can leave the pipeline `failed`
+      // with every job passed; that run is green for the gate. An unknown
+      // judgement (no job listing, a failed read) keeps the refusal.
+      const failedWithoutJob = latest.status === "failed" &&
+        await judgeRunFromForge(ctx.forge, latest.id) === "not_ci_failed";
+      if (!failedWithoutJob) {
+        return {
+          merged: false,
+          reason: "pipeline_not_green",
+          pipelineStatus: latest.status,
+          webUrl: latest.url ?? "",
+        };
+      }
     }
   }
   if (mr.hasConflicts) {

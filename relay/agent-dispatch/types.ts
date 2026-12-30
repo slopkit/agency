@@ -14,6 +14,7 @@ import type {
   OpenIssueLaneFn,
   ReadMrFn,
   ReadMrPipelinesFn,
+  ReadRunJobsFn,
   WriteMrLabelsFn,
 } from "../../src/relay/types.ts";
 import type { ForgeConnection } from "../../src/tenants/types.ts";
@@ -107,6 +108,8 @@ export type MergeDispatchSlice = {
 export type AgentDispatchInput = DispatchClosureInput & NoteDispatchSlice &
   ReopenDispatchSlice & MergeDispatchSlice & {
   readMrPipelines?: ReadMrPipelinesFn;
+  /** One CI run's job statuses, for the failure wake and cap judgement. */
+  readRunJobs?: ReadRunJobsFn;
   /**
    * Merge requests whose consecutive-failure cap wake was already delivered.
    * The wiring passes the process-lifetime set so every handler instance

@@ -96,7 +96,8 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
-| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
+| Whether a failed CI run is a real CI failure | `src/forge/ci-failure.ts` — `judgeFailedRun`, `judgeRunFromForge`, `CiFailureJudgement` | Review |
+| The relay's reader contracts (merge-request read, pipelines, run jobs, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `ReadRunJobsFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |

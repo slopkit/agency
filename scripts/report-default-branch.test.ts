@@ -49,8 +49,16 @@ type StubOptions = {
   branchStatus?: number;
   headPipelines?: unknown[];
   failedPipelines?: unknown[];
+  /** Failed pipelines split across pages, with `x-next-page` between them. */
+  failedPages?: unknown[][];
   jobs?: unknown[];
-  /** The trace body, or one of the two ways it cannot be counted. */
+  /** Per-pipeline job lists; takes precedence over `jobs`. */
+  jobsByPipeline?: Record<number, unknown[]>;
+  /** Per-pipeline job read status; a non-200 fails the whole job read. */
+  jobsStatusByPipeline?: Record<number, number>;
+  /** A pipeline whose first job page announces a next page that then fails. */
+  jobsLaterPageStatus?: Record<number, number>;
+  /** The trace body, or one of the ways it cannot be counted. */
   trace?: string;
   traceUnreadable?: "expired" | "oversized" | "partial";
   deployments?: unknown[];
@@ -87,13 +95,41 @@ function stubFetch(options: StubOptions = {}): Stub {
       return status === 200 ? json({ commit: { id: HEAD_SHA } }) : json({}, status);
     }
     if (url.includes("status=failed")) {
+      if (options.failedPages) {
+        const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? "1");
+        const batch = options.failedPages[page - 1] ?? [];
+        return json(batch, 200, {
+          "x-per-page": String(batch.length || 1),
+          ...(page < options.failedPages.length
+            ? { "x-next-page": String(page + 1) }
+            : {}),
+        });
+      }
       return json(options.failedPipelines ?? []);
     }
     if (url.includes("/pipelines?ref=")) {
       return json(options.headPipelines ?? []);
     }
-    if (url.includes("/jobs?")) {
-      return json(options.jobs ?? []);
+    const jobRead = /\/pipelines\/(\d+)\/jobs\?/.exec(url);
+    if (jobRead) {
+      const pipelineId = Number(jobRead[1]);
+      const page = Number(/[?&]page=(\d+)/.exec(url)?.[1] ?? "1");
+      const status = options.jobsStatusByPipeline?.[pipelineId];
+      if (status && status !== 200) return json({ message: "boom" }, status);
+      const later = options.jobsLaterPageStatus?.[pipelineId];
+      if (later && page > 1) return json({ message: "boom" }, later);
+      const jobs = options.jobsByPipeline?.[pipelineId] ??
+        options.jobs ?? [];
+      return json(
+        jobs,
+        200,
+        later
+          ? {
+            "x-per-page": String(jobs.length || 1),
+            "x-next-page": String(page + 1),
+          }
+          : {},
+      );
     }
     if (url.includes("/trace")) {
       if (options.traceUnreadable === "expired") {
@@ -374,10 +410,129 @@ describe("report-default-branch — a count it cannot pay for", () => {
     const { code, printed } = await run({
       headPipelines: HEAD,
       failedPipelines: RED,
-      jobs: [],
+      jobsStatusByPipeline: { 17411: 500 },
     });
     expect(code).toBe(0);
     expect(printed[0]).toContain("last-red=17411 unknown (no count:");
+    expect(printed[0]).toContain("list jobs of pipeline 17411: 500");
+  });
+});
+
+describe("report-default-branch — a failed pipeline with no failed job", () => {
+  function red(id: number, updated = "2026-11-12T21:22:36.000Z") {
+    return { id, sha: RED_SHA, status: "failed", source: "push", updated_at: updated };
+  }
+  const SUCCEEDED = [{ id: 1, name: "test-node", status: "success" }];
+  const SKIPPED = [{ id: 1, name: "test-node", status: "skipped" }];
+
+  it("skips a failed pipeline whose every job succeeded for an older red", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410)],
+      jobsByPipeline: { 17411: SUCCEEDED, 17410: TEST_NODE_FAILED },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "last-red=17410 test-node (9 x TS2451) 4h40m ago",
+    );
+  });
+
+  it("skips a failed pipeline that has no jobs", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410)],
+      jobsByPipeline: { 17411: [], 17410: TEST_NODE_FAILED },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17410 test-node");
+  });
+
+  it("names the third red after two clean failed pipelines", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410), red(17409)],
+      jobsByPipeline: {
+        17411: SUCCEEDED,
+        17410: SKIPPED,
+        17409: TEST_NODE_FAILED,
+      },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17409 test-node");
+  });
+
+  it("says none when no failed push pipeline has a failed job", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410)],
+      jobsByPipeline: { 17411: SUCCEEDED, 17410: SKIPPED },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=none");
+  });
+
+  it("names the sixth red when the newest five are clean", async () => {
+    const pages = [
+      [red(17411), red(17410), red(17409), red(17408), red(17407)],
+      [red(17406)],
+    ];
+    const jobsByPipeline: Record<number, unknown[]> = { 17406: TEST_NODE_FAILED };
+    for (const id of [17411, 17410, 17409, 17408, 17407]) {
+      jobsByPipeline[id] = SUCCEEDED;
+    }
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPages: pages,
+      jobsByPipeline,
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17406 test-node");
+    expect(stub.urls.some((url) =>
+      url.includes("status=failed") && url.includes("page=2")
+    )).toBe(true);
+  });
+
+  it("stops at an unreadable job list after skipping clean reds", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410), red(17409)],
+      jobsByPipeline: { 17411: SUCCEEDED, 17409: TEST_NODE_FAILED },
+      jobsStatusByPipeline: { 17410: 500 },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17410 unknown (no count:");
+    expect(stub.urls.some((url) => url.includes("/pipelines/17409/jobs?")))
+      .toBe(false);
+  });
+
+  it("keeps the unknown line when a later job page fails", async () => {
+    const { code, printed, stub } = await run({
+      headPipelines: HEAD,
+      failedPipelines: [red(17411), red(17410)],
+      jobsByPipeline: { 17411: SUCCEEDED, 17410: TEST_NODE_FAILED },
+      jobsLaterPageStatus: { 17411: 500 },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain("last-red=17411 unknown (no count:");
+    expect(stub.urls.some((url) =>
+      url.includes("/pipelines/17411/jobs?") && url.includes("page=2")
+    )).toBe(true);
+    expect(stub.urls.some((url) => url.includes("/pipelines/17410/jobs?")))
+      .toBe(false);
+  });
+
+  it("keeps the unknown line for a readable job list it cannot settle", async () => {
+    const { code, printed } = await run({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobsByPipeline: {
+        17411: [{ id: 1, name: "test-node", status: "canceled" }],
+      },
+    });
+    expect(code).toBe(0);
+    expect(printed[0]).toContain(
+      "last-red=17411 unknown (no count: no failed job in the pipeline)",
+    );
   });
 });
 

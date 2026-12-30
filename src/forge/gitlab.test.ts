@@ -95,6 +95,26 @@ describe("GitLabForge", () => {
     ]);
   });
 
+  it("lists a run's jobs, and answers null when the read fails", async () => {
+    const listPipelineJobs = vi.fn(async () => [
+      { id: 11, name: "test-node", status: "success", web_url: "https://p/j/11" },
+      { id: 12, name: "lint", status: "failed" },
+    ]);
+    const client = { listPipelineJobs } as unknown as GitLabClient;
+    expect(await gitLabForge(client).listCiRunJobs(5)).toEqual([
+      { id: 11, name: "test-node", status: "success", url: "https://p/j/11" },
+      { id: 12, name: "lint", status: "failed" },
+    ]);
+    expect(listPipelineJobs).toHaveBeenCalledWith(5);
+
+    const failing = {
+      listPipelineJobs: vi.fn(async () => {
+        throw new Error("500 second page");
+      }),
+    } as unknown as GitLabClient;
+    expect(await gitLabForge(failing).listCiRunJobs(5)).toBeNull();
+  });
+
   it("reads the latest default-branch pipeline, skipping merged-results pipelines", async () => {
     const client = {
       getProject: vi.fn(async () => ({ default_branch: "main" })),
