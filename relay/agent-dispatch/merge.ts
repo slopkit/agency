@@ -13,12 +13,20 @@ import { issueOfLaneBranch } from "../../src/relay/forge-lane.ts";
 import { buildSplitModeMessage } from "../../src/relay/split-message.ts";
 import { defaultReadMr, defaultWriteMrLabels } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
+import {
+  wakeDependentTasks,
+  type DependencyWakeReaders,
+} from "./dependent-wake.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
 import type { ReadMrFn, WriteMrLabelsFn } from "../../src/relay/types.ts";
-import type { MergeDispatchSlice } from "./types.ts";
+import type { DispatchSink, MergeDispatchSlice } from "./types.ts";
 import { wipeWork } from "./wipe.ts";
 
-export type MergeHandlerInput = MergeDispatchSlice & { run: RunWork };
+export type MergeHandlerInput = MergeDispatchSlice & {
+  run: RunWork;
+  /** Raw delivery for dependency wakes; bypasses the event's closure. */
+  deliver: DispatchSink;
+};
 
 export async function handleMergeEvent(
   event: ChangeEvent,
@@ -38,9 +46,9 @@ export async function handleMergeEvent(
   // The write produces a second `label_update` webhook. Today that resolves no
   // state role (the MR is merged), so it dispatches nobody; if `merge` ever
   // consults `hasKitOrStatusLabelChange`, this becomes a loop.
+  // A close is not a merge, so it keeps its status label.
+  const terminalMerge = change.state === "merged" || change.mergedAt != null;
   if (ctx.apiToken) {
-    // A close is not a merge, so it keeps its status label.
-    const terminalMerge = change.state === "merged" || change.mergedAt != null;
     if (terminalMerge) {
       await clearMergedMrLabels(ctx, mrIid);
     }
@@ -135,7 +143,46 @@ export async function handleMergeEvent(
     }));
     n += 1;
   }
+  if (terminalMerge) {
+    const readers = mergeReaders(ctx);
+    if (readers) {
+      try {
+        n += await wakeDependentTasks({
+          projectId: ctx.projectId,
+          ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}),
+          token: ctx.apiToken,
+          trigger: {
+            kind: "merged",
+            mrIid,
+            ...(title ? { mrTitle: title } : {}),
+          },
+          gate: "all-blockers-merged",
+          readers,
+          deliver: ctx.deliver,
+          dispatchDeps: ctx.dispatchDeps,
+        });
+      } catch (error) {
+        // The seam logs and swallows its own failures; this boundary keeps a
+        // bug in it from changing the merge's result or dispatched count.
+        console.error(
+          `relay: dependency scan failed project=${ctx.projectId} ` +
+            `mr=!${mrIid} (${errorMessage(error)})`,
+        );
+      }
+    }
+  }
   return { dispatched: n };
+}
+
+function mergeReaders(ctx: MergeHandlerInput): DependencyWakeReaders | null {
+  const { listDraftTasks, listChangeFiles, readFileAtRef } = ctx;
+  if (!listDraftTasks || !listChangeFiles || !readFileAtRef) return null;
+  return {
+    listDraftTasks,
+    listChangeFiles,
+    readFileAtRef,
+    ...(ctx.readMr ? { readMr: ctx.readMr } : {}),
+  };
 }
 
 /**
@@ -157,8 +204,6 @@ export async function handleMergeEvent(
  * Best-effort by design: a label about a merge that already happened must never
  * fail the delivery or delay the split/documenter wake. A failed read with no
  * fallback leaves the status in place, and the nightly report names the record.
- * The write produces a second `label_update` webhook on a merged MR, which
- * resolves no state role today and dispatches nobody.
  */
 async function clearMergedMrLabels(
   ctx: {

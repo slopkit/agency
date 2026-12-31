@@ -7,10 +7,10 @@
   };
 
   outputs =
-    { nixpkgs, kit, ... }:
+    { nixpkgs, kit, ... }@inputs:
     import ../role-outputs.nix {
-      inherit nixpkgs kit;
+      inherit nixpkgs kit inputs;
       role = "pile-reviewer";
-      extraLayerModules = import ../pile-layers.nix { inherit kit; };
+      extraLayerModules = import ../pile-layers.nix { inherit kit inputs; };
     };
 }

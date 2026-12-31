@@ -39,7 +39,7 @@ in
     layers.quickpage
     layers.agent-browser
     layers.operator-kit
-    # Rig's memory services (the mem service and `ask`), the same ones the
+    # mem's memory services (the mem service and `ask`), the same ones the
     # Flue roles mount. OpenCode reaches them through the operator-kit
     # `memory-*` tools, which read the two URLs below from their env.
     layers.memory-services

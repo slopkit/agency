@@ -45,13 +45,54 @@ describe("pipelineMrIid", () => {
 });
 
 describe("leadingFailures", () => {
-  it("counts only the newest run of failures", () => {
-    expect(leadingFailures([
+  it("counts only the newest run of failures", async () => {
+    expect(await leadingFailures([
       { status: "failed" },
       { status: "failed" },
       { status: "success" },
       { status: "failed" },
     ])).toBe(2);
+  });
+
+  it("counts a clean failed head only once a real failure follows it", async () => {
+    const judgements: Record<number, "ci_failed" | "not_ci_failed" | "unknown"> = {
+      1: "ci_failed",
+      2: "not_ci_failed",
+      3: "ci_failed",
+    };
+    expect(await leadingFailures(
+      [
+        { id: 1, status: "failed" },
+        { id: 2, status: "failed" },
+        { id: 3, status: "failed" },
+      ],
+      async (runId) => judgements[runId] ?? "unknown",
+    )).toBe(1);
+  });
+
+  it("ends the leading run at a clean failed pipeline", async () => {
+    expect(await leadingFailures(
+      [
+        { id: 4, status: "failed" },
+        { id: 5, status: "failed" },
+      ],
+      async (runId) => runId === 4 ? "not_ci_failed" : "ci_failed",
+    )).toBe(0);
+  });
+
+  it("counts an unknown judgement as failed", async () => {
+    expect(await leadingFailures(
+      [{ id: 1, status: "failed" }, { id: 2, status: "failed" }],
+      async () => "unknown",
+    )).toBe(2);
+  });
+
+  it("counts a failed pipeline with no id or no job read as failed", async () => {
+    expect(await leadingFailures(
+      [{ status: "failed" }, { id: 2, status: "failed" }],
+      async () => "not_ci_failed",
+    )).toBe(1);
+    expect(await leadingFailures([{ id: 1, status: "failed" }])).toBe(1);
   });
 });
 
@@ -248,6 +289,31 @@ describe("decidePipelineWake", () => {
       .toBe(false);
     expect(decidePipelineWake({ ...base, pipelineStatus: "canceled" }).wake)
       .toBe(false);
+  });
+
+  it("wakes nobody for a failed run with no failed job", () => {
+    expect(decidePipelineWake({
+      ...base,
+      pipelineStatus: "failed",
+      labels: [KIT.task, STATUS.inProgress],
+      runJudgement: "not_ci_failed",
+      consecutiveFailures: MAX_CONSECUTIVE_CI_FAILURES,
+    })).toEqual({ wake: false, reason: "no_failed_job" });
+  });
+
+  it("still wakes on an unknown or a CI-failed judgement", () => {
+    for (const runJudgement of ["ci_failed", "unknown"] as const) {
+      expect(decidePipelineWake({
+        ...base,
+        pipelineStatus: "failed",
+        labels: [KIT.task, STATUS.inProgress],
+        runJudgement,
+      }), runJudgement).toEqual({
+        wake: true,
+        role: "developer",
+        reason: "ci_failed",
+      });
+    }
   });
 });
 

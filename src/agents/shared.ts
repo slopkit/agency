@@ -13,7 +13,6 @@ import {
   useSkill,
   useTool,
 } from "@flue/runtime";
-import { local } from "@flue/runtime/node";
 import * as v from "valibot";
 import { getProjectModel } from "../config/model.ts";
 import { errorMessage } from "../errors.ts";
@@ -66,6 +65,7 @@ import { createToolsForRole } from "../tools/create-tools.ts";
 import { createStartNoteLatch } from "../tools/core/announce.ts";
 import { toolContextFromEnv } from "../tools/context.ts";
 import type { KitRole } from "../roles.ts";
+import { sessionShell } from "./session-shell.ts";
 
 export const kitAgentInitialDataSchema = v.optional(
   v.object({
@@ -449,7 +449,7 @@ export function mountAgentBase(
     process.env.CI_PROJECT_NAMESPACE,
   );
   useSandbox(
-    local({
+    sessionShell({
       // Prefer the child checkout when agency sources are copied elsewhere.
       cwd: projectRoot,
       env: {

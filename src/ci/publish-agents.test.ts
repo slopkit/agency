@@ -151,9 +151,10 @@ describe("publish-agents layout", () => {
     expect(budgets.UPDATE).toBeGreaterThanOrEqual(430);
     expect(budgets.BUILD).toBeGreaterThanOrEqual(430);
     expect(budgets.BUILD).toBeLessThan(budgets.PUBLISH);
-    // The update, the publish and one repair, back to back, under the job's 2 h:
-    // the last of them must still end in its own named line.
-    expect(budgets.UPDATE + 2 * budgets.PUBLISH).toBeLessThan(2 * 60 * 60);
+    // The updates (the kit's, and half of that again for the products' layers),
+    // the publish and one repair, back to back, under the job's 2 h: the last of
+    // them must still end in its own named line.
+    expect(1.5 * budgets.UPDATE + 2 * budgets.PUBLISH).toBeLessThan(2 * 60 * 60);
     // Overridable, which is how a check trips one in seconds.
     expect(sh).toContain("${KIT_PUBLISH_KILL_GRACE:-");
   });
@@ -1041,6 +1042,9 @@ describe("publish-agents against a stub rig", { timeout: SUBPROCESS_TIMEOUT_MS }
     expect(stdout).toMatch(
       /^rig call: workspace update \(kit input\) budget=\d+s grace=\d+s$/m,
     );
+    for (const input of ["hunt", "memory", "memory-services", "ask"]) {
+      expect(stdout).toContain(`rig call: workspace update (${input} input) budget=75s `);
+    }
     expect(stdout).toMatch(
       /^rig call: publish 16 agent\(s\) as latest and 1a2b3c4 budget=\d+s grace=\d+s$/m,
     );
@@ -1299,6 +1303,8 @@ describe("publish-agents dry run names what the evaluator saw", { timeout: SUBPR
       stdout.indexOf("rig call: dry-run build agency-developer"),
     );
     expect(stdout).toContain("rig: built agency-developer");
+    // The locked product layers, whatever has landed in the products since.
+    expect(stdout).not.toContain("(hunt input)");
     expect(calls.some((call) => call.startsWith("publish "))).toBe(false);
     expect(calls.some((call) => call.startsWith("nix eval"))).toBe(false);
   });

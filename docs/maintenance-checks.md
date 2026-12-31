@@ -360,8 +360,8 @@ node --experimental-strip-types scripts/report-stalled-merges.ts --project slopk
 The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
 reads merged MRs, it does not write them). Its writes are the issue it owns, the
 `kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
-re-drive request per finding from either question, which the relay turns into a wake. It runs as the
-group token, not as a `bot-*` identity, and `--no-issue` stops before the re-drive as well.
+re-drive request per finding from either question, which the relay turns into a wake. It runs with the
+group's `GITLAB_TOKEN`, not as a `bot-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 
@@ -373,8 +373,11 @@ default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x 
 ```
 
 `sha` is the branch head, `head` the newest push to the branch and its result. `last-red` is the
-newest failed push: the job that failed, the error count from its trace with the code that dominates
-it, and how long ago it was. When that pipeline does not sit on the branch head the segment says
+newest failed push with a failed job: the job that failed, the error count from its trace with the
+code that dominates it, and how long ago it was. A failed pipeline whose jobs all passed (a verdict
+check on a green run) is skipped for the next older failed push that has one, and the line says
+`last-red=none` when none does; a job list that cannot be read leaves that pipeline named with
+`unknown`. When that pipeline does not sit on the branch head the segment says
 `(at 16d1e8c0)`; when its finish time cannot be read it says `age unknown` rather than inventing
 one.
 
@@ -497,7 +500,7 @@ anchor missing from `.gitlab-ci.yml` — and names which.
 red. `unknown` is a gap in the evidence, not a failed pipeline; escalate it when it persists on
 pushes whose other jobs are green too.
 
-It reads the compare from GitLab with the group token, so it needs no `deploy` and waits for
+It reads the compare from GitLab with the group's `GITLAB_TOKEN`, so it needs no `deploy` and waits for
 nothing (`needs: []`). A missing token or project id prints no line at all — that is the condition
 `stalled-merges` and `kit:assert-secrets` already catch on `main`.
 

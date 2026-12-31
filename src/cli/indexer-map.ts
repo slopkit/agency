@@ -98,10 +98,6 @@ export type IndexerMapDeps = {
   extractFiles?: typeof extractFiles;
 };
 
-function previousCommit(meta: string): string | null {
-  return metaCommit(meta);
-}
-
 async function readOptional(
   read: typeof memoryRead,
   repo: MemoryRepo,
@@ -214,7 +210,7 @@ export async function runIndexerMap(
     // No meta yet: the first run.
   }
   const gate = shouldRebuild({
-    previousCommit: previousCommit(previousMeta),
+    previousCommit: metaCommit(previousMeta),
     currentCommit: env.commit,
     ...(env.force !== undefined ? { force: env.force } : {}),
   });

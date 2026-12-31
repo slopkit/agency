@@ -9,22 +9,7 @@ import {
   operatorMentionPrompt,
   stewardMentionPrompt,
 } from "./prompts.ts";
-
-const operatorWork: AgentWork = {
-  projectId: "102",
-  projectPath: "slopkit/agency",
-  mrIid: 47,
-  mrId: 4711,
-  role: "operator",
-  message: "@bot-operator have a look at this MR",
-  reason: "human_note",
-  mode: "agent",
-  noteId: 61,
-  noteBody: "@bot-operator have a look at this MR",
-  author: "alice",
-  mrTitle: "Add auth",
-  mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
-};
+import { operatorWork } from "./test-support.ts";
 
 const stewardWork: AgentWork = {
   projectId: "99",

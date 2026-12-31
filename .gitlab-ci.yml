@@ -373,11 +373,13 @@ kit-publish-dry-run:
   extends: .test_node
   stage: integration
   # Live kit-* sessions: scaffolder → split → planner → developer → reviewer → tester.
+  # Runs with the group's `GITLAB_TOKEN`, which may create projects in
+  # CLEANUP_GROUP. The run also stores its token in the child project's CI
+  # variables, so do not give it a stronger one.
   timeout: 3h
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
-    # slopkit group token cannot see the old top-level `dev-agency` group.
+    # The token cannot see the old top-level `dev-agency` group.
     CLEANUP_GROUP: slopkit/dev-agency
   script:
     - npm ci
@@ -640,7 +642,6 @@ pipeline-scope:
   stage: maintenance
   needs: []
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
     - node --experimental-strip-types scripts/report-pipeline-scope.ts
@@ -670,7 +671,6 @@ stalled-merges:
   # Nothing to wait for: the report reads GitLab, not this pipeline.
   needs: []
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
     # The re-drive reads the relay base off `KIT_WEBHOOK_URL`, authenticates with
@@ -818,7 +818,6 @@ steward-review:
   tags:
     - nix
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   script:
     - npm ci
@@ -857,7 +856,6 @@ steward-page:
   tags:
     - nix
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
   # No `npm ci`: the guard imports nothing but node built-ins.
   script:
@@ -903,13 +901,11 @@ kit:ensure-identities:
 
 # Manual, read-only: compare the live group/project access ladder against
 # `accessForRole` and exit 1 on drift. Reading members only needs a Reporter
-# token, so this takes the general group token, not the reconciler's stronger one.
+# token, so this takes the group's `GITLAB_TOKEN`, not the reconciler's stronger one.
 kit:check-agent-access:
   extends: .test_node
   stage: maintenance
   variables:
-    GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN
-    KIT_TOKEN_SOURCE: GITLAB_GROUP_ACCESS_TOKEN
     GITLAB_HOST: gitlab.techtailors.net
     KIT_IDENTITIES_GROUP: slopkit
   script:

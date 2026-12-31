@@ -223,6 +223,16 @@ export class GitLabForge implements Forge {
     }));
   }
 
+  async listCiRunJobs(runId: number): Promise<CiJob[] | null> {
+    try {
+      return (await this.client.listPipelineJobs(runId)).map(jobFromGitLab);
+    } catch {
+      // The paginated read failed (a non-2xx page, a broken cursor, a network
+      // error) and must not read as an empty job list.
+      return null;
+    }
+  }
+
   readonly ciRestart: CiRestart = {
     latestRun: async (number) => {
       // `external` pipelines hold only commit statuses (`agency/review`), so

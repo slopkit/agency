@@ -139,9 +139,8 @@ async function resolveNamespaceId(
     error: `resolve namespace ${cfg.groupPath}`,
     fetchFn,
   }) ?? [];
-  const match = list.find((n) =>
-    n.full_path === cfg.groupPath || n.path === cfg.groupPath
-  ) ?? list[0];
+  // The search is by substring, so it also finds other people's groups.
+  const match = list.find((n) => (n.full_path ?? n.path) === cfg.groupPath);
   if (!match) {
     throw new Error(`Namespace ${cfg.groupPath} not found`);
   }

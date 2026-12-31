@@ -9,10 +9,7 @@
  * one `webhook_refused` event (durable, and listed in the console) with what
  * the relay knows about the delivery at that point.
  */
-import {
-  getRelayObservability,
-  type RelayObservability,
-} from "./observability.ts";
+import { getRelayObservability } from "./observability.ts";
 
 export type WebhookRefusal = {
   /** The HTTP status the relay answered. */
@@ -70,10 +67,9 @@ export function webhookRefusalLine(refusal: WebhookRefusal): string {
 /** Log the refusal and record it as a `webhook_refused` event. */
 export function recordWebhookRefusal(
   refusal: WebhookRefusal,
-  obs: RelayObservability = getRelayObservability(),
 ): void {
   console.error(webhookRefusalLine(refusal));
-  obs.recordEvent({
+  getRelayObservability().recordEvent({
     kind: "webhook_refused",
     ok: false,
     ...(refusal.projectId ? { projectId: refusal.projectId } : {}),

@@ -29,6 +29,14 @@ The contract for what a plan says lives in the layer skills:
    it on the plan, and never claim a merge request another mirror file in the
    tree already owns. A retyped epic has no plan yet: write it under
    `.slopkit/plans/epics/<spec slug>/plan.md`, from the SPEC on this branch.
+   In a task plan's header, record the task's blocking merge requests as a flat
+   `blocked_by` comma list of positive numbers on one line
+   (`blocked_by: 442,443`). Take the tasks named in the parent epic plan's
+   `Blocked by` cell for this task and resolve each to its merge request in the
+   same project; keep the prose `Dependencies` section in step for the reader.
+   Leave the key absent or empty when the epic has no order or a named blocking
+   task has no merge request. A YAML block list or any other shape is unreadable
+   and keeps the task at draft.
 4. Write the MR's planning block with `mr_update_description`
    (`section: "plan"`), in the shape `mr-description` gives: outcome, a
    direct link to the plan file on this branch, problem, and what changes. The
@@ -42,6 +50,11 @@ The contract for what a plan says lives in the layer skills:
    answer. A question on the MR blocks a merge; a handoff must not carry one.
    Post a note only for something the plan does not say, such as a scope change
    the scaffolder should know about.
+   When the task's `blocked_by` lists an unmerged blocker, `mr_set_status` →
+   `status::ready` keeps the task at `status::draft` and posts the waiting
+   comment; that is the correct outcome. Leave it at draft without asking a
+   person or posting a second comment, and hand off again once its blockers
+   merge or the plan changes.
 7. `mr_ask_human` is for a decision that changes the plan and that the plan
    cannot settle. Ordinary questions go through `mr_comment`. Neither is a step
    of the handoff, and neither waits for an answer before you set the status.

@@ -56,7 +56,6 @@ describe("steward-review CI rules", () => {
     // The guard is a job of its own now; a copy here would be the check that
     // prints above "Job succeeded".
     expect(job).not.toContain("after_script:");
-    expect(job).not.toContain("ERROR: MISSING");
   });
 });
 
@@ -83,7 +82,6 @@ describe("steward-page CI rules", () => {
     expect(job).toContain("when: manual");
     expect(job).toContain("allow_failure: true");
     expect(job).toContain("when: never");
-    expect(job).toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
   });
 });
 

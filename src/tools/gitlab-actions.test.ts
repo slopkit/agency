@@ -732,6 +732,141 @@ describe("mr_merge", () => {
     expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
   });
 
+  it("merges when the newest failed pipeline has no failed job", async () => {
+    for (
+      const jobs of [
+        [{ id: 1, name: "test-node", status: "success" }],
+        [
+          { id: 1, name: "test-node", status: "success" },
+          { id: 2, name: "lint", status: "skipped" },
+        ],
+        [],
+      ]
+    ) {
+      const listPipelineJobs = vi.fn(async () => jobs);
+      const gitlab = mergeGitlab({
+        listMergeRequestPipelines: vi.fn(async () => [
+          { id: 9, status: "failed", web_url: "https://example/p/9" },
+        ]),
+        listPipelineJobs,
+      });
+      const tool = createMergeTool(makeCtx({
+        role: "developer",
+        forge: gitLabForge(gitlab),
+        getCurrentLabels: async () => [STATUS.deployApproved],
+      }));
+      const result = await tool.run({ data: {}, ...runOpts }) as {
+        output: MergeOut;
+      };
+      expect(result.output.merged).toBe(true);
+      expect(listPipelineJobs).toHaveBeenCalledWith(9);
+      expect(gitlab.mergeMergeRequest).toHaveBeenCalled();
+    }
+  });
+
+  it("still refuses a failed pipeline that has a failed job", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 9, status: "failed", web_url: "https://example/p/9" },
+      ]),
+      listPipelineJobs: vi.fn(async () => [
+        { id: 1, name: "test-node", status: "failed" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      forge: gitLabForge(gitlab),
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+    expect(gitlab.mergeMergeRequest).not.toHaveBeenCalled();
+  });
+
+  it("still refuses when a failed pipeline's jobs cannot be read", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 9, status: "failed", web_url: "https://example/p/9" },
+      ]),
+      listPipelineJobs: vi.fn(async () => {
+        throw new Error("500 second page");
+      }),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      forge: gitLabForge(gitlab),
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+  });
+
+  it("still refuses on a forge with no job listing", async () => {
+    const mergeChange = vi.fn(async () => ({
+      state: "merged",
+      iid: 3,
+      web_url: "https://example/mr/3",
+    }));
+    const forge = {
+      kind: "github",
+      getChange: async () => ({
+        number: 3,
+        id: 1,
+        title: "t",
+        description: null,
+        state: "open",
+        labels: [STATUS.deployApproved],
+        draft: false,
+        url: "https://example/mr/3",
+        sourceBranch: "plan/x",
+        targetBranch: "main",
+        headSha: "abc",
+        hasConflicts: false,
+      }),
+      listCiRuns: async () => [{ id: 9, status: "failed" }],
+      mergeChange,
+      updateChange: vi.fn(async () => {}),
+    } as unknown as ToolContext["forge"];
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      forge,
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+    expect(mergeChange).not.toHaveBeenCalled();
+  });
+
+  it("still refuses a running pipeline", async () => {
+    const gitlab = mergeGitlab({
+      listMergeRequestPipelines: vi.fn(async () => [
+        { id: 9, status: "running", web_url: "https://example/p/9" },
+      ]),
+      listPipelineJobs: vi.fn(async () => [
+        { id: 1, name: "test-node", status: "success" },
+      ]),
+    });
+    const tool = createMergeTool(makeCtx({
+      role: "developer",
+      forge: gitLabForge(gitlab),
+      getCurrentLabels: async () => [STATUS.deployApproved],
+    }));
+    const result = await tool.run({ data: {}, ...runOpts }) as {
+      output: MergeOut;
+    };
+    expect(result.output.merged).toBe(false);
+    expect(result.output.reason).toBe("pipeline_not_green");
+  });
+
   it("refuses while an agent question is open", async () => {
     const gitlab = mergeGitlab();
     const tool = createMergeTool(makeCtx({

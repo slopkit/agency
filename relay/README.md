@@ -37,13 +37,14 @@ note’s agent when that differs from state.
 | Human reply on an MR with `human::question` | Clear the label, then dispatch the role that was waiting |
 | `human::question` removed by a human | Wake the state role: the question was answered |
 | `kit::spec` / `kit::epic` merge | Prompt the warm scaffolder session (`split` / `epic-split`); do not wipe |
-| Other default-branch merge | Wipe the MR's other sessions; nothing else runs, because the documentation step already happened on the branch |
+| Other default-branch merge | Wipe the MR's other sessions; nothing runs for the merged MR, because the documentation step already happened on the branch |
+| Any MR merge | Also wake the planner of any waiting `status::draft` task whose plan's `blocked_by` header lists the merged MR and every other listed blocker is now merged, naming the merged MR. The planner is woken once even when its newest post is its waiting comment; a task with another blocker open, closed without merging or unreadable is skipped, and a failed list or read is logged without failing the merge |
 | `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
 | `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
-| `kit::docs` merge | Wipe only |
+| `kit::docs` merge | Wipe the MR's sessions only; the merge then runs the dependency scan |
 | MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
 | MR reopen | Cold-start marker for the next wake |
-| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`, and the documenter on a `kit::docs` MR the merge gate would accept: fix a red pipeline; merge a green one when the gate accepts it (a `kit::protector` without `kit::spec` is the developer's to merge). The wake reaches the role even after its own note — "merging once the pipeline is green" is not a reason to swallow the result — and three consecutive failures switch to one "ask a human" wake |
+| MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`, and the documenter on a `kit::docs` MR the merge gate would accept: fix a red pipeline; merge a green one when the gate accepts it (a `kit::protector` without `kit::spec` is the developer's to merge). The wake reaches the role even after its own note — "merging once the pipeline is green" is not a reason to swallow the result — and three consecutive failures switch to one "ask a human" wake. A `failed` pipeline with no failed job (a verdict check on a green run) is not CI-failed: it wakes nobody and does not count toward that cap |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |
 | Start panel (`POST /api/operator/start`) | Create or prompt `agency-operator-<conversationId>` for a project, optionally with one of its MRs |
 

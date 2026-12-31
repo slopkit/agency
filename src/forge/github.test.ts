@@ -367,6 +367,11 @@ describe("GitHubForge", () => {
     expect(await f.listCiRuns(7)).toEqual([{ id: 1, status: "success", url: "u1" }]);
   });
 
+  it("has no job listing, so a failed run keeps its failed reading", () => {
+    const { forge: f } = forge({});
+    expect("listCiRunJobs" in f).toBe(false);
+  });
+
   it("commits files through the Git data API", async () => {
     const { forge: f, calls } = forge({
       "GET /repos/acme/app/git/ref/heads/feature": { object: { sha: "p1" } },

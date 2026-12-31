@@ -26,8 +26,7 @@
  * is also driven once through the relay's existing `/api/redrive` route, at
  * most three a night, newest first — except in the maintenance project itself,
  * whose `stalled-merges` job already owns its own work merge requests. Each
- * candidate gets one `webhook-redrive:` outcome line beside the counts; the
- * counting lines, the summary and the exit code stay as they were.
+ * candidate gets one `webhook-redrive:` outcome line beside the counts.
  */
 import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";

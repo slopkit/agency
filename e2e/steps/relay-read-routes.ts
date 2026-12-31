@@ -63,6 +63,20 @@ After(async (ctx: Context) => {
   state(ctx).stop?.();
 });
 
+async function startRelay(ctx: Context, env: ReturnType<typeof jobEnv>): Promise<void> {
+  const port = await freeLoopbackPort();
+  const { stop } = await startNode("relay/server.ts", {
+    env: { ...env, PORT: String(port) },
+    readyLine: "slopkit webhook relay on :",
+    timeoutMs: 30_000,
+    label: "relay",
+  });
+  ctx.state = {
+    stop,
+    base: `http://127.0.0.1:${port}`,
+  } as unknown as Record<string, unknown>;
+}
+
 Given(
   "a relay started with its webhook token and runtime token",
   async (ctx: Context) => {
@@ -78,17 +92,7 @@ Given(
         drop: ["DATABASE_URL", "FLUE_DATABASE_URL", "KIT_HOSTED", "KIT_RELAY_SCHEDULER"],
       },
     );
-    const port = await freeLoopbackPort();
-    const { stop } = await startNode("relay/server.ts", {
-      env: { ...env, PORT: String(port) },
-      readyLine: "slopkit webhook relay on :",
-      timeoutMs: 30_000,
-      label: "relay",
-    });
-    ctx.state = {
-      stop,
-      base: `http://127.0.0.1:${port}`,
-    } as unknown as Record<string, unknown>;
+    await startRelay(ctx, env);
   },
 );
 
@@ -108,17 +112,7 @@ Given(
         drop: ["DATABASE_URL", "FLUE_DATABASE_URL", "KIT_HOSTED", "KIT_RELAY_SCHEDULER"],
       },
     );
-    const port = await freeLoopbackPort();
-    const { stop } = await startNode("relay/server.ts", {
-      env: { ...env, PORT: String(port) },
-      readyLine: "slopkit webhook relay on :",
-      timeoutMs: 30_000,
-      label: "relay",
-    });
-    ctx.state = {
-      stop,
-      base: `http://127.0.0.1:${port}`,
-    } as unknown as Record<string, unknown>;
+    await startRelay(ctx, env);
   },
 );
 

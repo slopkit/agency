@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HUMAN } from "../gitlab/labels.ts";
 import {
   classifyRefusedEvent,
   foldOutcomeReason,
@@ -213,6 +214,27 @@ describe("planRefusedRedrives", () => {
     });
     expect(plan.drives.map((e) => e.eventId)).toEqual([2]);
     expect(plan.entries).toHaveLength(1);
+  });
+
+  it("drops an older event when the newer one waits on a person", () => {
+    const plan = planRefusedRedrives({
+      maintenanceProjectId: "102",
+      entries: [
+        entry({ eventId: 1, eventAt: "2026-12-17T01:00:00Z" }),
+        entry({
+          eventId: 2,
+          eventAt: "2026-12-17T02:00:00Z",
+          skipReason: HUMAN.question,
+        }),
+      ],
+    });
+    expect(plan.drives).toEqual([]);
+    expect(plan.entries).toHaveLength(1);
+    expect(plan.entries[0]).toMatchObject({
+      eventId: 2,
+      disposition: "skip",
+      reason: HUMAN.question,
+    });
   });
 
   it("leaves the maintenance project to stalled-merges", () => {

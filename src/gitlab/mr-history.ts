@@ -20,9 +20,8 @@ export const MAX_CONSECUTIVE_CI_FAILURES = 3;
 
 /**
  * The window opens at the last human answer to `human::question` (the relay
- * clears the label) or at the last `status::blocked` a person set. Before that
- * change the window opened only on `blocked`, but agents no longer set it: an
- * exhausted budget now asks a human, and their answer is the fresh start.
+ * clears the label) or at the last `status::blocked` a person set. An
+ * exhausted budget asks a human, and their answer is the fresh start.
  */
 export function countReviewTestRounds(events: LabelEvent[]): {
   rounds: number;

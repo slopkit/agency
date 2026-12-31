@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { KIT, STATUS } from "../gitlab/labels.ts";
 import type { LabelEvent } from "../gitlab/mr-history.ts";
 import {
   buildSweepPrompt,
   findUndocumentedCommits,
   findUndocumentedMerges,
+  runDocumenterSweep,
   type SweepMr,
 } from "./documenter-sweep.ts";
 
@@ -137,5 +138,36 @@ describe("findUndocumentedCommits", () => {
       since: SINCE,
     });
     expect(gaps).toEqual([]);
+  });
+});
+
+describe("runDocumenterSweep", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const env = {
+    GITLAB_TOKEN: "glpat-test",
+    KIT_TOKEN_DOCUMENTER: "glpat-test",
+    GITLAB_HOST: "gitlab.example",
+    CI_PROJECT_ID: "102",
+    CI_PROJECT_PATH: "slopkit/agency",
+    CI_PROJECT_URL: "https://gitlab.example/slopkit/agency",
+    CI_DEFAULT_BRANCH: "main",
+  };
+
+  /** A project without merges, whose commit list gives `commits`. */
+  function stubGitLab(commits: () => Response) {
+    vi.stubGlobal("fetch", async (url: string | URL) =>
+      String(url).includes("/repository/commits") ? commits() : Response.json([])
+    );
+  }
+
+  it("fails when the commits cannot be read, instead of finding nothing missing", async () => {
+    stubGitLab(() => new Response("bad gateway", { status: 502 }));
+    await expect(runDocumenterSweep(env)).rejects.toThrow(/list commits.*502/);
+  });
+
+  it("reports a window without changes", async () => {
+    stubGitLab(() => Response.json([]));
+    await expect(runDocumenterSweep(env)).resolves.toMatch(/nothing missing since/);
   });
 });

@@ -41,7 +41,10 @@ do (split wakes and the conversation-scoped roles bypass it). A role's start not
 - the nightly re-drive asked for the run (`redrive`, `relay/README.md` § The re-drive route);
 - a pipeline result carried the wake (`pipelineResult`). This is the one wake the latch never
   skips, because the role's own "merging once the pipeline is green" note is exactly what precedes
-  a pipeline wait.
+  a pipeline wait;
+- a listed blocker merged or closed for a waiting dependent task (`dependencyWake`); it reaches a
+  planner whose newest post is its waiting comment, and `relay/README.md`'s event table says when
+  the wake is sent.
 
 The prompt carries the MR's discussions (threads and diff notes with `path:line`, up to 50 notes),
 commits and labels.
@@ -51,8 +54,10 @@ commits and labels.
 Planning fans out on merge webhooks, not in a default-branch CI job. A `kit::spec` merge prompts the
 warm scaffolder session in `split` mode (epics, or one tiny task); a `kit::epic` merge prompts it in
 `epic-split` mode (that epic's tasks). Split wakes reuse the scaffolder session without a wipe,
-work on the landing branch rather than the MR source, and bypass preflight. Any other merge only wipes the MR's
-sessions: the documentation step already ran on the branch.
+work on the landing branch rather than the MR source, and bypass preflight. Any other merge wipes
+the MR's sessions: the documentation step already ran on the branch; every merge also runs the
+dependency scan, which may wake a waiting `status::draft` task's planner when its last blocker
+merged (`relay/README.md`'s event table).
 
 ## The small lane
 
@@ -75,7 +80,10 @@ last human answer or `status::blocked`, counted from the MR's label history. `RO
 `mr_ask_human` with what keeps looping and stops; the answer opens a fresh budget.
 
 A red pipeline wakes the kind's merge owner, and three consecutive failures switch to one "ask a
-human" wake.
+human" wake. A pipeline is CI-failed only when one of its jobs failed: a `failed` pipeline with every
+job `success` or `skipped` (a reviewer or tester verdict check on a green run) wakes nobody and ends
+the failure count the way a success does, while a job list that cannot be read keeps the failed
+reading.
 
 ## Restarting a failed job
 

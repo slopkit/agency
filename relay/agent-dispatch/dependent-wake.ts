@@ -25,7 +25,7 @@ import type {
   ReadFileAtRefFn,
   ReadMrFn,
 } from "../../src/relay/types.ts";
-import { parseBlockedByHeader } from "../../src/sync/blocked-by.ts";
+import { parseBlockedBy } from "../../src/gitlab/blocked-by.ts";
 import type { DispatchDeps } from "../dispatch.ts";
 import type { DispatchSink } from "./types.ts";
 
@@ -77,7 +77,8 @@ const TASK_PLAN_PATH =
   /^\.slopkit\/plans\/tasks\/[A-Za-z0-9][A-Za-z0-9._-]*\/plan\.md$/;
 
 export function isTaskPlanPath(path: string): boolean {
-  return TASK_PLAN_PATH.test(path) && !path.includes("..");
+  if (!TASK_PLAN_PATH.test(path)) return false;
+  return !path.split("/").some((part) => part === ".." || part === ".");
 }
 
 function blockerLabel(trigger: DependencyWakeTrigger): string {
@@ -218,17 +219,18 @@ export async function wakeDependentTasks(
       skip(candidate.iid, "task plan missing at head");
       continue;
     }
-    const parsed = parseBlockedByHeader(plan);
-    if (!parsed.ok) {
+    const blocked = parseBlockedBy(plan);
+    if (blocked.kind === "unparseable") {
       skip(candidate.iid, "blocked_by unparseable");
       continue;
     }
-    if (!parsed.blockers.includes(trigger.mrIid)) continue;
+    if (blocked.kind === "none") continue;
+    if (!blocked.mrIids.includes(trigger.mrIid)) continue;
 
     if (gate === "all-blockers-merged") {
       let allMerged = trigger.kind === "merged";
       let ceilingStopped = false;
-      for (const blocker of parsed.blockers) {
+      for (const blocker of blocked.mrIids) {
         if (blocker === trigger.mrIid) continue;
         const result = await readBlocker(blocker);
         if (!result.ok) {

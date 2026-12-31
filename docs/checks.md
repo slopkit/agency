@@ -95,10 +95,11 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
 | Registry tag-card address and bare HEAD probe | `src/ci/registry.ts` — `DEFAULT_HOST`, `cardUrl`, `imageUrl`, `layerImageUrl`, `workspaceRoles`, `readRegistryTag` | Review |
-| Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
+| Rig supervisor admin REST calls (tokens, secrets, session file upload) | `src/runtime/rig-admin.ts` — `rigAdminFetch`, `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
-| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads, dependency scan) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn`, `ListDraftTasksFn`, `ListChangeFilesFn`, `ReadFileAtRefFn` | Review |
-| The task plan `blocked_by` header parser | `src/sync/blocked-by.ts` — `parseBlockedByHeader` | Review |
+| Whether a failed CI run is a real CI failure | `src/forge/ci-failure.ts` — `judgeFailedRun`, `judgeRunFromForge`, `CiFailureJudgement` | Review |
+| The relay's reader contracts (merge-request read, pipelines, run jobs, label writes, label events, project path, previous note, lane issue reads, dependency scan) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `ReadRunJobsFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn`, `ListDraftTasksFn`, `ListChangeFilesFn`, `ReadFileAtRefFn` | Review |
+| The task plan `blocked_by` header parser and handoff decision | `src/gitlab/blocked-by.ts` — `parseBlockedBy`, `decideBlockedHandoff`, `setBlockedBy` | Review |
 | The dependency wake scan and its delivery | `relay/agent-dispatch/dependent-wake.ts` — `wakeDependentTasks`, `isTaskPlanPath` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |

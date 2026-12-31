@@ -62,6 +62,9 @@ in
     CI_PROJECT_NAMESPACE = "namespace";
   };
 
+  # How this layer's tools look on a session page.
+  chatModules = [ ../../src/chat/cards.tsx ];
+
   secrets = {
     GITLAB_TOKEN = {
       description = "GitLab PAT for this agent role (KIT_TOKEN_<ROLE>)";

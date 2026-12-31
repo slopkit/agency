@@ -168,7 +168,7 @@ Sizes the brief, writes the SPEC, and splits merged work.
 
 ### Planner — Hermione
 
-Deepens a task or epic plan and hands it off with `status::ready`.
+Deepens a task or epic plan and hands it off with `status::ready`. Records a task's blocking merge requests in the plan header's `blocked_by` list; a task with an unmerged blocker stays at `status::draft` with one comment naming them.
 
 - **Skills:** `planning`, `domain-modeling`, `quality-bar`, `tdd`; layer
   `write-tech-task-plan`, `write-tech-epic-plan`, `write-tech-pr-description`,
@@ -178,8 +178,10 @@ Deepens a task or epic plan and hands it off with `status::ready`.
   tests and proofs that would satisfy a demanding senior engineer. When the work
   touches auth, input, secrets, sessions, uploads, storage, or third-party
   integrations, name the security risk and the check that proves it — only when
-  relevant, never a boilerplate security section. Stay inside the plan. The
-  plan block and the status are the handoff: no confirmation is asked of a
+  relevant, never a boilerplate security section. Stay inside the plan. A task
+  plan's header records its blocking merge requests in `blocked_by`, taken from
+  the epic plan's `Blocked by` cell. The plan block and the status are the
+  handoff: no confirmation is asked of a
   person, and `mr_ask_human` is only for a decision that changes the plan and
   that the plan cannot settle. Escalate to a spec with `mr_retype` when the
   task is too big.
@@ -401,7 +403,7 @@ Conversation-scoped orchestrator across projects.
 | `grilling` | Scaffolder | Ask the human one decision at a time via `mr_ask_human`; look up facts yourself |
 | `to-spec` | Scaffolder | Turn the conversation and repo into `SPEC.md` without re-interviewing |
 | `to-tickets` | Scaffolder | Cut vertical, independently reviewable tickets with blocking edges |
-| `planning` | Planner | Deepen the plan; write the planning block; hand off with `status::ready`; retype up when too big |
+| `planning` | Planner | Deepen the plan; write the planning block and `blocked_by`; hand off with `status::ready` once blockers merge; retype up when too big |
 | `domain-modeling` | Planner, Developer, Reviewer, Janitor | Maintain `CONTEXT.md` and ADRs while designing |
 | `implement` | Developer | The one MR workflow: in-progress → executing-plans → execution block → requesting-code-review → ready-for-review → merge step |
 | `quality-bar` | Planner, Developer, Reviewer, Janitor | The senior-engineer bar: legibility, deep modules, types, architecture, tidy commits, tests |
@@ -448,7 +450,7 @@ Conversation-scoped orchestrator across projects.
 | `executing-plans` | `obra/superpowers` | Developer, Operator |
 | `requesting-code-review` | `obra/superpowers` | Developer, Operator |
 | `browser-testing-with-devtools` | `addyosmani/agent-skills` | Tester, Operator |
-| `hunt` | `layers/hunt` (skill from `slopkit/skills`) | Tester |
+| `hunt` | `rig/layers/hunt` in `slopkit/hunt` (skill from `slopkit/skills`) | Tester |
 | `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Janitor, Operator |
 | `impeccable` | `pbakaus/impeccable` | Developer, Reviewer, Tester, Operator |
 | `research` | `mattpocock/skills` | Steward, Operator |
@@ -483,6 +485,7 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
+| Last listed blocker merged | Blocker's number (and title) merged, every listed blocker has merged and the task is unblocked; continue its handoff | The waiting draft task's planner |
 | `status::testing-done` | "Document this change on this branch or skip; commit with a `Documented-by` trailer; set `documented`; do not merge this MR" | Documenter |
 | `status::documented` | "Invoke `review-documentation`; judge the documentation, then set `deploy-approved` or `changes-requested`" | Reviewer |
 | Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |

@@ -40,7 +40,14 @@ export const ROUND_STATUSES: readonly MrStatus[] = [
   STATUS.deployApproved,
 ];
 
-const baseTransitions: StatusTransition[] = [
+/**
+ * Agent edges only. `status::blocked` has no agent edge in either direction:
+ * a person sets it to stop the line, and a person clears it. An agent that
+ * cannot continue calls `mr_ask_human` and stops, which keeps `human::question`
+ * — the workflow's one "I need a human" signal — as the only thing that asks
+ * for a person.
+ */
+export const STATUS_TRANSITIONS: readonly StatusTransition[] = [
   {
     from: STATUS.draft,
     to: STATUS.ready,
@@ -158,15 +165,6 @@ const baseTransitions: StatusTransition[] = [
     sideEffects: ["note_changes_requested"],
   },
 ];
-
-/**
- * Agent edges only. `status::blocked` has no agent edge in either direction:
- * a person sets it to stop the line, and a person clears it. An agent that
- * cannot continue calls `mr_ask_human` and stops, which keeps `human::question`
- * — the workflow's one "I need a human" signal — as the only thing that asks
- * for a person.
- */
-export const STATUS_TRANSITIONS: readonly StatusTransition[] = baseTransitions;
 
 export function canTransition(
   role: AgentRole,

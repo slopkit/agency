@@ -182,7 +182,6 @@ export type CiRestart = {
   restart(jobId: number): Promise<CiJob>;
 };
 
-/** A change, or one note on it. `name` is the host's emoji name. */
 /** An issue as the relay reads it: what a summon on it is about. */
 export type Issue = {
   number: number;
@@ -279,6 +278,13 @@ export interface Forge {
   canWrite(): Promise<boolean>;
   /** The change's newest CI runs, newest first. */
   listCiRuns(number: number): Promise<CiRun[]>;
+  /**
+   * Every job of one CI run, or null when this forge cannot list a run's jobs
+   * or the read failed. A readable empty list means the run has no jobs.
+   * Optional: GitHub's adapter has no job listing yet, so a failed run there
+   * keeps its failed reading.
+   */
+  listCiRunJobs?(runId: number): Promise<CiJob[] | null>;
   /** Restarting a failed CI job. Optional: GitHub's adapter has none yet. */
   readonly ciRestart?: CiRestart;
   /** The latest pipeline on the repository's default branch, or null when none ran. */

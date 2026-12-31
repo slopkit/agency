@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentUsernameForRole } from "../agents/role-username.ts";
 import {
+  branchLookupPath,
+  branchWaitDecision,
   commitFromAgentRole,
+  createOnceBranchIsSeen,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentNote,
@@ -196,6 +199,72 @@ describe("pollUntil", () => {
     );
     expect(value).toBe("ok");
     expect(n).toBe(2);
+  });
+});
+
+describe("branchWaitDecision", () => {
+  const context = { branch: "spec/demo", project: 1142 };
+  const deadline = 900_000;
+  const notFound = {
+    kind: "not-found" as const,
+    detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 404: Branch Not Found",
+  };
+
+  it("encodes the branch name as one path segment", () => {
+    expect(branchLookupPath(1142, "spec/demo")).toBe(
+      "/projects/1142/repository/branches/spec%2Fdemo",
+    );
+  });
+
+  it("keeps waiting while the branch lookup answers not-found", () => {
+    expect(branchWaitDecision(notFound, 0, deadline, context)).toEqual({
+      verdict: "wait",
+    });
+    expect(branchWaitDecision(notFound, deadline - 1, deadline, context))
+      .toEqual({ verdict: "wait" });
+  });
+
+  it("ends the wait when GitLab reports the branch", () => {
+    expect(
+      branchWaitDecision({ kind: "present" }, 4_000, deadline, context),
+    ).toEqual({ verdict: "present" });
+  });
+
+  it("fails at once on any error other than not-found", () => {
+    const forbidden = branchWaitDecision(
+      {
+        kind: "error",
+        detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 403: Forbidden",
+      },
+      0,
+      deadline,
+      context,
+    );
+    expect(forbidden.verdict).toBe("fail");
+    expect(forbidden.verdict === "fail" && forbidden.message).toContain(
+      "403: Forbidden",
+    );
+    expect(
+      branchWaitDecision(
+        {
+          kind: "error",
+          detail: "GET /projects/1142/repository/branches/spec%2Fdemo → 500: boom",
+        },
+        0,
+        deadline,
+        context,
+      ).verdict,
+    ).toBe("fail");
+  });
+
+  it("fails at the deadline naming the branch, the project and the last answer", () => {
+    const decision = branchWaitDecision(notFound, deadline, deadline, context);
+    expect(decision.verdict).toBe("fail");
+    if (decision.verdict !== "fail") return;
+    expect(decision.message).toContain("spec/demo");
+    expect(decision.message).toContain("1142");
+    expect(decision.message).toContain("404: Branch Not Found");
+    expect(decision.message).toContain("after 900s");
   });
 });
 
@@ -442,5 +511,62 @@ describe("isAgentReportNote", () => {
         "developer",
       ),
     ).toBe(false);
+  });
+});
+
+describe("createOnceBranchIsSeen", () => {
+  const notSeen =
+    'POST /projects/1146/merge_requests → 400: {"message":{"source_branch":["does not exist"]}}';
+
+  /** Runs the create against scripted answers: a string is an error. */
+  async function attempt(answers: (string | { iid: number })[]) {
+    let clock = 0;
+    let calls = 0;
+    const result = await createOnceBranchIsSeen(
+      async () => {
+        const answer = answers[Math.min(calls++, answers.length - 1)]!;
+        if (typeof answer === "string") throw new Error(answer);
+        return answer;
+      },
+      {
+        timeoutMs: 60_000,
+        intervalMs: 15_000,
+        label: "merge request from spec/demo",
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += ms;
+        },
+      },
+    ).catch((error: Error) => error.message);
+    return { result, calls };
+  }
+
+  it("tries again while GitLab has not seen the branch", async () => {
+    expect(await attempt([notSeen, notSeen, { iid: 1 }])).toEqual({
+      result: { iid: 1 },
+      calls: 3,
+    });
+  });
+
+  it("fails at once on any other answer", async () => {
+    for (
+      const other of [
+        'POST /projects/1146/merge_requests → 400: {"message":{"target_branch":["does not exist"]}}',
+        'POST /projects/1146/merge_requests → 400: {"message":{"source_branch":["does not exist"],"title":["is too long"]}}',
+        'POST /projects/1146/merge_requests → 409: {"message":["Another open merge request already exists"]}',
+        "fetch failed",
+      ]
+    ) {
+      expect(await attempt([other, { iid: 1 }])).toEqual({
+        result: other,
+        calls: 1,
+      });
+    }
+  });
+
+  it("gives up at the deadline with GitLab's answer", async () => {
+    const { result, calls } = await attempt([notSeen]);
+    expect(result).toContain(notSeen);
+    expect(calls).toBe(5);
   });
 });

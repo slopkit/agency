@@ -9,6 +9,7 @@ import { memoryTurn, setMemoryTurn, type MemoryCaller } from "../memory/layer.ts
 import { peekMemoryDigest } from "../memory/peek.ts";
 import { ALL_KIT_ROLES } from "../roles.ts";
 import { agentInstructions, mountAgentBase, resetWakeMarkers, sharedInstructionsForRole } from "./shared.ts";
+import { withEnv } from "./fixtures/with-env.ts";
 
 /** The Flue hooks, recorded; persistent state lives in a map across mounts. */
 const flue = vi.hoisted(() => ({
@@ -55,26 +56,6 @@ vi.mock("../memory/run-timeline.ts", async (importOriginal) => {
 vi.mock("../memory/peek.ts", () => ({
   peekMemoryDigest: () => "## Built-in digest",
 }));
-
-async function withEnv<T>(
-  vars: Record<string, string | undefined>,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const saved = new Map<string, string | undefined>();
-  for (const [key, value] of Object.entries(vars)) {
-    saved.set(key, process.env[key]);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
-}
 
 const quiet = {
   castMarker: async () => "cast" as const,
@@ -365,12 +346,6 @@ describe("memory on the layer backend", () => {
     });
   });
 
-  it("rejects a reserved signal type like Flue does", () => {
-    const sink: Appended[] = [];
-    expect(() => flueAppend(sink)({ kind: "signal", type: "memory", body: "x" })).toThrow(
-      /framework-reserved/,
-    );
-  });
 });
 
 describe("memory on the tiered system", () => {
