@@ -67,6 +67,7 @@ import type {
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
   ReadProjectPathFn,
+  ReadRunJobsFn,
   WriteMrLabelsFn,
 } from "../src/relay/types.ts";
 import { refreshOperatorControlToken } from "../src/runtime/rig-mint.ts";
@@ -576,6 +577,25 @@ export async function defaultReadMrPipelines(
 ): ReturnType<ReadMrPipelinesFn> {
   return await forgeForProject(opts.projectId, opts.token, opts.env)
     .listCiRuns(opts.mrIid);
+}
+
+/**
+ * One run's job statuses. A forge without a job listing answers null, as does
+ * any failed read: the caller treats both as an unknown judgement.
+ */
+export async function defaultReadRunJobs(
+  opts: Parameters<ReadRunJobsFn>[0] & {
+    /** The handler's env: which forge and host; the process env when absent. */
+    env?: NodeJS.ProcessEnv;
+  },
+): ReturnType<ReadRunJobsFn> {
+  try {
+    const jobs = await forgeForProject(opts.projectId, opts.token, opts.env)
+      .listCiRunJobs?.(opts.runId);
+    return jobs ? jobs.map((job) => ({ status: job.status })) : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function defaultPreflight(

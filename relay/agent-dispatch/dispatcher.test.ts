@@ -82,6 +82,8 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
   }));
   const readMrPipelines = overrides.readMrPipelines ??
     vi.fn(async () => [{ status: "failed" }]);
+  const readRunJobs = overrides.readRunJobs ??
+    vi.fn(async () => [{ status: "failed" }]);
   const dispatch = overrides.dispatch ??
     vi.fn(async (work: AgentWork) => {
       dispatched.push(work);
@@ -102,6 +104,7 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
     defaultBranch: "main",
     readMr,
     readMrPipelines,
+    readRunJobs,
     dispatch,
     fetchPrevNote,
     isOperatorActor,
@@ -116,6 +119,7 @@ function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
     dispatched,
     readMr,
     readMrPipelines,
+    readRunJobs,
     dispatch,
     fetchPrevNote,
     isOperatorActor,
@@ -213,6 +217,94 @@ describe("agent webhook dispatcher — CI handler", () => {
       reason: "ci_failed",
       pipelineResult: true,
     }]);
+  });
+
+  it("wakes nobody for a failed event whose jobs all passed", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const { input, dispatched } = makeInput({
+        readRunJobs: vi.fn(async () => [{ status: "success" }]),
+      });
+      expect(await dispatchAgentEvent(ciEvent(), input)).toEqual({
+        dispatched: 0,
+      });
+      expect(dispatched).toEqual([]);
+      expect(log).toHaveBeenCalledWith(
+        "relay: pipeline project=42 mr=!12 status=failed " +
+          "wake=false reason=no_failed_job",
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("judges the run the event names, not the head of the pipeline list", async () => {
+    const readRunJobs = vi.fn(async (opts: { runId: number }) =>
+      opts.runId === 900 ? [{ status: "success" }] : [{ status: "failed" }]
+    );
+    const { input } = makeInput({
+      readMrPipelines: vi.fn(async () => [{ id: 901, status: "failed" }]),
+      readRunJobs,
+    });
+    expect(await dispatchAgentEvent(ciEvent({ runId: 900 }), input)).toEqual({
+      dispatched: 0,
+    });
+    expect(readRunJobs).toHaveBeenCalledWith({
+      projectId: "42",
+      runId: 900,
+      token: "token",
+    });
+  });
+
+  it("wakes once when a failed run's job list cannot be read", async () => {
+    for (
+      const readRunJobs of [
+        vi.fn(async () => null),
+        vi.fn(async () => {
+          throw new Error("500 second page");
+        }),
+      ]
+    ) {
+      const { input, dispatched } = makeInput({ readRunJobs });
+      expect(await dispatchAgentEvent(ciEvent(), input)).toEqual({
+        dispatched: 1,
+      });
+      expect(dispatched[0]?.reason).toBe("ci_failed");
+    }
+  });
+
+  it("counts only leading failed runs that are CI-failed toward the cap", async () => {
+    const { input, dispatched } = makeInput({
+      readMrPipelines: vi.fn(async () => [
+        { id: 901, status: "failed" },
+        { id: 902, status: "failed" },
+        { id: 903, status: "failed" },
+      ]),
+      readRunJobs: vi.fn(async (opts: { runId: number }) =>
+        opts.runId === 902 ? [{ status: "success" }] : [{ status: "failed" }]
+      ),
+    });
+    expect(await dispatchAgentEvent(ciEvent({ runId: 901 }), input)).toEqual({
+      dispatched: 1,
+    });
+    expect(dispatched[0]?.reason).toBe("ci_failed");
+  });
+
+  it("ends the leading failure run at a failed pipeline with no failed job", async () => {
+    const { input, dispatched } = makeInput({
+      readMrPipelines: vi.fn(async () => [
+        { id: 901, status: "failed" },
+        { id: 902, status: "failed" },
+        { id: 903, status: "failed" },
+      ]),
+      readRunJobs: vi.fn(async (opts: { runId: number }) =>
+        opts.runId === 901 ? [{ status: "success" }] : [{ status: "failed" }]
+      ),
+    });
+    expect(await dispatchAgentEvent(ciEvent({ runId: 900 }), input)).toEqual({
+      dispatched: 1,
+    });
+    expect(dispatched[0]?.reason).toBe("ci_failed");
   });
 
   it("treats a failed pipeline list read as no failures", async () => {
