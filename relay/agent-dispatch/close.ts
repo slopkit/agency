@@ -8,13 +8,9 @@
  * A close never clears a label and stops before the wipe when the relay has no
  * runtime.
  */
-import { errorMessage } from "../../src/errors.ts";
 import type { ChangeEvent } from "../../src/forge/events.ts";
 import type { AgentHandleResult } from "../webhook.ts";
-import {
-  wakeDependentTasks,
-  type DependencyWakeReaders,
-} from "./dependent-wake.ts";
+import { wakeDependents } from "./dependent-wake.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
 import type { CloseDispatchSlice, DispatchSink } from "./types.ts";
 import { wipeWork } from "./wipe.ts";
@@ -45,42 +41,16 @@ export async function handleCloseEvent(
   // A close event can describe a merge (GitLab sends both facts on some
   // hosts); that is the merge path's wake, not a close without merging.
   const mergedClose = change.state === "merged" || change.mergedAt != null;
-  const readers = mergedClose ? null : closeReaders(ctx);
-  if (readers) {
-    try {
-      dispatched += await wakeDependentTasks({
-        projectId: ctx.projectId,
-        ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}),
-        token: ctx.apiToken,
-        trigger: {
-          kind: "closed",
-          mrIid,
-          ...(change.title ? { mrTitle: change.title } : {}),
-        },
-        gate: "on-listed-blocker",
-        readers,
-        deliver: ctx.deliver,
-        dispatchDeps,
-      });
-    } catch (error) {
-      // The seam already logs and swallows its own failures; this boundary
-      // keeps a bug in it from changing the close's wipe or answer.
-      console.error(
-        `relay: dependency scan failed project=${ctx.projectId} ` +
-          `mr=!${mrIid} (${errorMessage(error)})`,
-      );
-    }
+  if (!mergedClose) {
+    dispatched += await wakeDependents(
+      { ...ctx, dispatchDeps },
+      {
+        kind: "closed",
+        mrIid,
+        ...(change.title ? { mrTitle: change.title } : {}),
+      },
+      "on-listed-blocker",
+    );
   }
   return { dispatched };
-}
-
-function closeReaders(ctx: CloseHandlerInput): DependencyWakeReaders | null {
-  const { listDraftTasks, listChangeFiles, readFileAtRef } = ctx;
-  if (!listDraftTasks || !listChangeFiles || !readFileAtRef) return null;
-  return {
-    listDraftTasks,
-    listChangeFiles,
-    readFileAtRef,
-    ...(ctx.readMr ? { readMr: ctx.readMr } : {}),
-  };
 }

@@ -13,10 +13,7 @@ import { issueOfLaneBranch } from "../../src/relay/forge-lane.ts";
 import { buildSplitModeMessage } from "../../src/relay/split-message.ts";
 import { defaultReadMr, defaultWriteMrLabels } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
-import {
-  wakeDependentTasks,
-  type DependencyWakeReaders,
-} from "./dependent-wake.ts";
+import { wakeDependents } from "./dependent-wake.ts";
 import { logChangeEntry, missingRuntime, type RunWork } from "./shared.ts";
 import type { ReadMrFn, WriteMrLabelsFn } from "../../src/relay/types.ts";
 import type { DispatchSink, MergeDispatchSlice } from "./types.ts";
@@ -144,45 +141,17 @@ export async function handleMergeEvent(
     n += 1;
   }
   if (terminalMerge) {
-    const readers = mergeReaders(ctx);
-    if (readers) {
-      try {
-        n += await wakeDependentTasks({
-          projectId: ctx.projectId,
-          ...(ctx.projectPath ? { projectPath: ctx.projectPath } : {}),
-          token: ctx.apiToken,
-          trigger: {
-            kind: "merged",
-            mrIid,
-            ...(title ? { mrTitle: title } : {}),
-          },
-          gate: "all-blockers-merged",
-          readers,
-          deliver: ctx.deliver,
-          dispatchDeps: ctx.dispatchDeps,
-        });
-      } catch (error) {
-        // The seam logs and swallows its own failures; this boundary keeps a
-        // bug in it from changing the merge's result or dispatched count.
-        console.error(
-          `relay: dependency scan failed project=${ctx.projectId} ` +
-            `mr=!${mrIid} (${errorMessage(error)})`,
-        );
-      }
-    }
+    n += await wakeDependents(
+      { ...ctx, dispatchDeps: ctx.dispatchDeps },
+      {
+        kind: "merged",
+        mrIid,
+        ...(title ? { mrTitle: title } : {}),
+      },
+      "all-blockers-merged",
+    );
   }
   return { dispatched: n };
-}
-
-function mergeReaders(ctx: MergeHandlerInput): DependencyWakeReaders | null {
-  const { listDraftTasks, listChangeFiles, readFileAtRef } = ctx;
-  if (!listDraftTasks || !listChangeFiles || !readFileAtRef) return null;
-  return {
-    listDraftTasks,
-    listChangeFiles,
-    readFileAtRef,
-    ...(ctx.readMr ? { readMr: ctx.readMr } : {}),
-  };
 }
 
 /**

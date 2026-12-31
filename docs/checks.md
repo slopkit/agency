@@ -100,7 +100,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Whether a failed CI run is a real CI failure | `src/forge/ci-failure.ts` — `judgeFailedRun`, `judgeRunFromForge`, `CiFailureJudgement` | Review |
 | The relay's reader contracts (merge-request read, pipelines, run jobs, label writes, label events, project path, previous note, lane issue reads, dependency scan) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `ReadRunJobsFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn`, `ListDraftTasksFn`, `ListChangeFilesFn`, `ReadFileAtRefFn` | Review |
 | The task plan `blocked_by` header parser and handoff decision | `src/gitlab/blocked-by.ts` — `parseBlockedBy`, `decideBlockedHandoff`, `setBlockedBy` | Review |
-| The dependency wake scan and its delivery | `relay/agent-dispatch/dependent-wake.ts` — `wakeDependentTasks`, `isTaskPlanPath` | Review |
+| The dependency wake scan and its delivery | `relay/agent-dispatch/dependent-wake.ts` — `wakeDependentTasks`, `wakeDependents`, `isTaskPlanPath` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |

@@ -27,7 +27,7 @@ import type {
 } from "../../src/relay/types.ts";
 import { parseBlockedBy } from "../../src/gitlab/blocked-by.ts";
 import type { DispatchDeps } from "../dispatch.ts";
-import type { DispatchSink } from "./types.ts";
+import type { DependencyScanSlice, DispatchSink } from "./types.ts";
 
 /** The blocker event a dependency wake is for. */
 export type DependencyWakeTrigger = {
@@ -294,4 +294,52 @@ export async function wakeDependentTasks(
     );
   }
   return woken;
+}
+
+/** The change-event slice a dependency scan reads, plus its raw delivery. */
+export type DependencyWakeCall = DependencyScanSlice & {
+  projectId: string;
+  projectPath?: string;
+  apiToken: string;
+  dispatchDeps: DispatchDeps;
+  deliver: DispatchSink;
+};
+
+/**
+ * Run the dependency scan for one change event: build the readers when the
+ * wiring supplied them, wake with the trigger and gate, and own the error
+ * boundary. Answers the wakes delivered; 0 when no readers were wired or the
+ * scan threw — a bug in the seam never changes the event that triggered it.
+ */
+export async function wakeDependents(
+  call: DependencyWakeCall,
+  trigger: DependencyWakeTrigger,
+  gate: DependencyWakeGate,
+): Promise<number> {
+  const { listDraftTasks, listChangeFiles, readFileAtRef } = call;
+  if (!listDraftTasks || !listChangeFiles || !readFileAtRef) return 0;
+  const readers: DependencyWakeReaders = {
+    listDraftTasks,
+    listChangeFiles,
+    readFileAtRef,
+    ...(call.readMr ? { readMr: call.readMr } : {}),
+  };
+  try {
+    return await wakeDependentTasks({
+      projectId: call.projectId,
+      ...(call.projectPath ? { projectPath: call.projectPath } : {}),
+      token: call.apiToken,
+      trigger,
+      gate,
+      readers,
+      deliver: call.deliver,
+      dispatchDeps: call.dispatchDeps,
+    });
+  } catch (error) {
+    console.error(
+      `relay: dependency scan failed project=${call.projectId} ` +
+        `mr=!${trigger.mrIid} (${errorMessage(error)})`,
+    );
+    return 0;
+  }
 }
