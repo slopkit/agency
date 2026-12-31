@@ -57,7 +57,8 @@ warm scaffolder session in `split` mode (epics, or one tiny task); a `kit::epic`
 work on the landing branch rather than the MR source, and bypass preflight. Any other merge wipes
 the MR's sessions: the documentation step already ran on the branch; every merge also runs the
 dependency scan, which may wake a waiting `status::draft` task's planner when its last blocker
-merged (`relay/README.md`'s event table).
+merged (`relay/README.md`'s event table). A close that left the merge request unmerged runs the
+same scan after the wipe.
 
 ## The small lane
 

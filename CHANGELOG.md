@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A task waiting at `status::draft` for its blockers wakes its planner when the last of them merges. On a merge the relay scans the project's open draft task merge requests, reads each plan's `blocked_by` header from the merge request's own files and head, and wakes the planner of a task whose listed blockers have all merged, with a message naming the merged blocker. A remaining blocker that is open, closed without merging or unreadable leaves the task waiting, and a failed scan is logged without failing the merge.
 
+- A blocker that closes without merging wakes the planner of a waiting `status::draft` task whose plan's `blocked_by` header lists it, naming the closed merge request and asking the planner to re-evaluate the order; another listed blocker still open, closed or unreadable does not suppress the wake. A close with no dependent task keeps the wipe alone, a failed scan is logged without failing the close, and a close event that reports a merge sends no close wake.
+
 ### Fixed
 
 - A failed pipeline whose jobs all passed is no longer treated as a CI failure. A reviewer or tester verdict posted as a commit status turns a green merge request pipeline `failed`; the relay no longer wakes an agent to fix it nor counts it toward the three-failure escalation, `mr_merge` accepts it, and the nightly `default-branch` report skips it when naming `last-red`. A pipeline with a failed job, or whose job list cannot be read, keeps its failed reading.
