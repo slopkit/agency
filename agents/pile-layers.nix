@@ -18,6 +18,7 @@ in
   devenv = import ../layers/devenv/default.nix;
   # One Node in the image, as in the tester's.
   node = import ./agency-tester/hunt-node.nix { base = kit.layers.node; };
+  pile-client = import ../layers/pile-client/default.nix;
   pile-roles = import ../layers/pile-roles/default.nix;
   review-writing = import ../layers/review-writing/default.nix;
   writing = import ../layers/writing/default.nix;

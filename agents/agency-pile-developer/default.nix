@@ -14,6 +14,5 @@
     layers.impeccable
     layers.agent-browser
     layers.pile-stage-build
-    layers.pile-stage-land
   ];
 }

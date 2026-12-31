@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts Agency into an Organisation of a Pile: the agents that own its Stages,
-# and the Workflow Template `agency` in the repository `pile-settings`. What is
-# there already stays as it is, so it is safe to run again; only the template is
+# and the Workflow `agency` in the repository `pile-settings`. What is there
+# already stays as it is, so it is safe to run again; only `.pile/agency.ts` is
 # replaced by this version.
 #
 # Usage: scripts/pile-install.sh [--org <name>] [--tag <tag>] [--model <provider/model>]
@@ -19,7 +19,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 for tool in pile git jq; do command -v "$tool" >/dev/null || { echo "$tool is missing" >&2; exit 1; }; done
-template="$(cd "$(dirname "$0")/.." && pwd)/templates/pile/workflows/agency.toml"
+template="$(cd "$(dirname "$0")/.." && pwd)/templates/pile/agency.ts"
 
 # Each role has an image of its own, `agency-pile-<role>`.
 here="$(pile api GET agents "${common[@]}")"
@@ -31,9 +31,10 @@ for role in planner developer reviewer tester documenter; do
       '{host: "rig", agent: $agent} + if $model == "" then {} else {model: $model} end')"
     pile api POST agents "${common[@]}" -f "name=$role" -f "role=$role" -F "host=$host" >/dev/null
     echo "agent $role: made, on Rig's agent $image"
-  # The first version had one image for all of them.
-  elif jq -e '(.host.agent // "") | test("(^|/)agency-pile(:[^/]*)?$")' <<<"$agent" >/dev/null; then
-    host="$(jq -c --arg agent "$image" '.host + {agent: $agent}' <<<"$agent")"
+  # The first version had one image for all of them. And a new Organisation of
+  # Pile begins with agents of these names, on images that are called the same.
+  elif jq -e --arg role "$role" '.host.host == "rig" and ((.host.agent // "") | . == $role or test("(^|/)agency-pile(:[^/]*)?$"))' <<<"$agent" >/dev/null; then
+    host="$(jq -c --arg agent "$image" --arg model "$model" '.host + {agent: $agent} + if $model == "" then {} else {model: $model} end' <<<"$agent")"
     pile api PATCH "agents/$(jq -r .id <<<"$agent")" "${common[@]}" -F "host=$host" >/dev/null
     echo "agent $role: moved to Rig's agent $image"
   else
@@ -49,9 +50,14 @@ if ! pile repo list --json "${common[@]}" | jq -e 'any(.[]; .path == "pile-setti
 fi
 pile clone pile-settings "$work/settings" "${common[@]}" >/dev/null
 cd "$work/settings"
-mkdir -p .pile/workflows
-cp "$template" .pile/workflows/agency.toml
-git add .pile/workflows/agency.toml
+mkdir -p .pile
+# Two with one name would be a mistake that stops all Workflows of this folder.
+if own="$(grep -lE 'export const agency\b' .pile/*.ts 2>/dev/null)"; then
+  echo "workflow agency: is in $own already, left as it is"
+  exit
+fi
+cp "$template" .pile/agency.ts
+git add .pile/agency.ts
 if git diff --cached --quiet; then
   echo "workflow agency: is there already"
   exit

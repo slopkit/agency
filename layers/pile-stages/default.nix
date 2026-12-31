@@ -17,5 +17,4 @@ in
   pile-stage-review = stage "review" "Review";
   pile-stage-test = stage "test" "Test";
   pile-stage-docs = stage "docs" "Docs";
-  pile-stage-land = stage "land" "Land";
 }
