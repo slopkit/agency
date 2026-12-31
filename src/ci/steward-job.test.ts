@@ -82,7 +82,6 @@ describe("steward-page CI rules", () => {
     expect(job).toContain("when: manual");
     expect(job).toContain("allow_failure: true");
     expect(job).toContain("when: never");
-    expect(job).toContain("GITLAB_TOKEN: $GITLAB_GROUP_ACCESS_TOKEN");
   });
 });
 

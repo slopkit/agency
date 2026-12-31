@@ -360,8 +360,8 @@ node --experimental-strip-types scripts/report-stalled-merges.ts --project slopk
 The script never touches a merge request: no merge, no MR comment, no relabel, no draft change (it
 reads merged MRs, it does not write them). Its writes are the issue it owns, the
 `kit::stalled-merges` label it creates on first use, and — when the relay is configured — one
-re-drive request per finding from either question, which the relay turns into a wake. It runs as the
-group token, not as a `bot-*` identity, and `--no-issue` stops before the re-drive as well.
+re-drive request per finding from either question, which the relay turns into a wake. It runs with the
+group's `GITLAB_TOKEN`, not as a `bot-*` identity, and `--no-issue` stops before the re-drive as well.
 
 ## The default branch's head
 
@@ -500,7 +500,7 @@ anchor missing from `.gitlab-ci.yml` — and names which.
 red. `unknown` is a gap in the evidence, not a failed pipeline; escalate it when it persists on
 pushes whose other jobs are green too.
 
-It reads the compare from GitLab with the group token, so it needs no `deploy` and waits for
+It reads the compare from GitLab with the group's `GITLAB_TOKEN`, so it needs no `deploy` and waits for
 nothing (`needs: []`). A missing token or project id prints no line at all — that is the condition
 `stalled-merges` and `kit:assert-secrets` already catch on `main`.
 

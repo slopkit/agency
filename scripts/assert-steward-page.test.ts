@@ -105,7 +105,7 @@ describe("assert-steward-page", () => {
     expect(last).toContain("answered 401");
     expect(last).toContain("GITLAB_TOKEN / GITLAB_GROUP_ACCESS_TOKEN");
     // A reader told to check a variable the job never sets learns nothing.
-    expect(last).toContain("steward-page job sets GITLAB_TOKEN from GITLAB_GROUP_ACCESS_TOKEN");
+    expect(last).toContain("group CI variables; the first one set is used");
     expect(last).toContain("slopkit/kit-memory");
     expect(last).toContain("api scope");
     // Never the MISSING sentence: the page was not shown to be absent.
