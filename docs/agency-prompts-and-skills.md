@@ -483,6 +483,7 @@ These are the texts the relay hands a role as the turn that woke it.
 | `kit::*` or `status::*` label change | "MR !N kit/status labels updated" | Role resolved from labels |
 | `kit::spec` merge | 9-step split: size, epics only (or one tiny task), write plans, open drafts, comment | Scaffolder (`split`) |
 | `kit::epic` merge | 7-step split: task plans under the epic only (`write-tech-task-plan`), dependency order, open drafts, comment | Scaffolder (`epic-split`) |
+| Last listed blocker merged | Blocker's number (and title) merged, every listed blocker has merged and the task is unblocked; continue its handoff | The waiting draft task's planner |
 | `status::testing-done` | "Document this change on this branch or skip; commit with a `Documented-by` trailer; set `documented`; do not merge this MR" | Documenter |
 | `status::documented` | "Invoke `review-documentation`; judge the documentation, then set `deploy-approved` or `changes-requested`" | Reviewer |
 | Pipeline failed | "Fix it, push, and wait; you will be woken on the next result. If it is not yours, ask a human" | The kind's green owner: developer, janitor on a `kit::refactor`, guardian on a `kit::protector` (guardian: triage only, no push, ask a human when the fix needs a branch write) |
