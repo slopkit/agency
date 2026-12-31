@@ -285,6 +285,7 @@ in
   files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
   files.".opencode/kit/agents/machine-username.ts".source = ../../src/agents/machine-username.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
+  files.".opencode/kit/forge/ci-failure.ts".source = ../../src/forge/ci-failure.ts;
   files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
   files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
   files.".opencode/kit/forge/note-role.ts".source = ../../src/forge/note-role.ts;

@@ -373,8 +373,11 @@ default-branch: sha=fcb952f4 head=17412 success | last-red=17411 test-node (9 x 
 ```
 
 `sha` is the branch head, `head` the newest push to the branch and its result. `last-red` is the
-newest failed push: the job that failed, the error count from its trace with the code that dominates
-it, and how long ago it was. When that pipeline does not sit on the branch head the segment says
+newest failed push with a failed job: the job that failed, the error count from its trace with the
+code that dominates it, and how long ago it was. A failed pipeline whose jobs all passed (a verdict
+check on a green run) is skipped for the next older failed push that has one, and the line says
+`last-red=none` when none does; a job list that cannot be read leaves that pipeline named with
+`unknown`. When that pipeline does not sit on the branch head the segment says
 `(at 16d1e8c0)`; when its finish time cannot be read it says `age unknown` rather than inventing
 one.
 

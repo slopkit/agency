@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A failed pipeline whose jobs all passed is no longer treated as a CI failure. A reviewer or tester verdict posted as a commit status turns a green merge request pipeline `failed`; the relay no longer wakes an agent to fix it nor counts it toward the three-failure escalation, `mr_merge` accepts it, and the nightly `default-branch` report skips it when naming `last-red`. A pipeline with a failed job, or whose job list cannot be read, keeps its failed reading.
 - `git_push_branch` keeps a merge of the target branch. It pushed the merged files as an ordinary commit, so the merge request went on showing a conflict that was already resolved. A merge that conflicts in a file the push does not name is refused with the file's name.
 - A role's shell command returns when the command ends. Starting a server in the background could leave a subshell holding the output, and the role then waited for it without end.
 - Reading or writing agent memory with a token no longer deletes `~/.git-credentials`. On a person's own machine that file is theirs, and the memory code never wrote it.

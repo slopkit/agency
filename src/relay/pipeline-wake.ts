@@ -14,6 +14,7 @@
  * Everything else is noise. The module is pure so the rules are testable
  * without a GitLab or a runtime.
  */
+import type { CiFailureJudgement } from "../forge/ci-failure.ts";
 import { docsMergeReady, KIT, STATUS, parseMrStatus } from "../gitlab/labels.ts";
 import { MAX_CONSECUTIVE_CI_FAILURES } from "../gitlab/mr-history.ts";
 
@@ -100,6 +101,11 @@ export type PipelineDecisionInput = {
   labels: string[];
   /** The forge's change state (`open`, `closed`, `merged`, `locked`). */
   mrState: string;
+  /**
+   * Judgement of the run the event names from its jobs. Absent or `unknown`
+   * keeps the failed reading.
+   */
+  runJudgement?: CiFailureJudgement;
   /** Leading failed pipelines for this MR, newest first. */
   consecutiveFailures: number;
   /** Whether the cap wake was already delivered for this MR. */
@@ -140,6 +146,12 @@ export function decidePipelineWake(
   const docs = input.labels.includes(KIT.docs);
 
   if (input.pipelineStatus === "failed") {
+    // A verdict appended as a commit status can mark a pipeline red while
+    // every job passed. With no failed job there is no CI failure to wake
+    // anyone for, whatever the MR's status and older pipelines did.
+    if ((input.runJudgement ?? "unknown") === "not_ci_failed") {
+      return { wake: false, reason: "no_failed_job" };
+    }
     // A docs MR has nothing to implement: a red pipeline is the documenter's
     // errand only once the merge gate would accept the MR, and the note the
     // documenter left waiting on that pipeline is one a note wake cannot make
@@ -171,11 +183,27 @@ export function decidePipelineWake(
   return { wake: false, reason: `pipeline_${input.pipelineStatus || "unknown"}` };
 }
 
-/** Leading run of failed pipelines, newest first, before any success. */
-export function leadingFailures(pipelines: Array<{ status: string }>): number {
+/**
+ * Judge one run's jobs by its run id, as the relay's job read provides it.
+ */
+export type JudgeRun = (runId: number) => Promise<CiFailureJudgement>;
+
+/**
+ * Leading run of failed pipelines, newest first, before any success or a
+ * pipeline whose jobs were read and had no failed job. A pipeline with no
+ * failed job ends the run the way a success does. An unknown judgement — or a
+ * pipeline with no id or no job read — counts as failed, as before.
+ */
+export async function leadingFailures(
+  pipelines: ReadonlyArray<{ id?: number; status: string }>,
+  judgeRun?: JudgeRun,
+): Promise<number> {
   let n = 0;
   for (const pipeline of pipelines) {
     if (pipeline.status !== "failed") break;
+    if (judgeRun && pipeline.id !== undefined) {
+      if (await judgeRun(pipeline.id) === "not_ci_failed") break;
+    }
     n += 1;
   }
   return n;
