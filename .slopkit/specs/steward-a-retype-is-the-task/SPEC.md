@@ -1,7 +1,6 @@
 ---
 title: A retyped spec is the task MR, and a timed-out nightly read is retried
 kind: spec
-mr_iid: 485
 ---
 # A retyped spec is the task MR, and a timed-out nightly read is retried
 
