@@ -245,10 +245,6 @@ function inScope(projectId) {
   return selectedProjectIds().includes(projectId);
 }
 
-function visible(item) {
-  return inScope(item.projectId);
-}
-
 function scopeLabel() {
   if (state.selection.kind === "project") {
     return state.projects.find((p) => p.id === state.selection.id)?.path ||
@@ -259,7 +255,7 @@ function scopeLabel() {
 }
 
 function items(key) {
-  return (state.inbox?.[key] || []).filter(visible);
+  return (state.inbox?.[key] || []).filter((item) => inScope(item.projectId));
 }
 
 const TONE_CHIPS = {
@@ -890,9 +886,6 @@ async function load() {
         const body = await pull(url);
         state.specs = body.specs || [];
         state.probed = body.probed;
-        if (body.projectId && state.selection.kind === "all") {
-          state.lastAuto = body.projectId;
-        }
       }
     }
   } catch (error) {

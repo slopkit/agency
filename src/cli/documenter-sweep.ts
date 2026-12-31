@@ -4,9 +4,7 @@
  * documentation step, then dispatch **one** documenter session for the whole
  * window.
  *
- * The point of the detection half is that a clean window costs nothing. The
- * documenter used to be woken after every merge; this job is what replaced
- * that, so it must be silent when the flow worked.
+ * The point of the detection half is that a clean window costs nothing.
  *
  * A merge counts as documented when it carries `kit::documented`, the marker the
  * documenter applies before it is merged and the merge strip leaves alone. The
@@ -222,10 +220,11 @@ export async function runDocumenterSweep(env: NodeJS.ProcessEnv): Promise<string
     labelEvents: (mrIid) => forge.listLabelEvents(mrIid),
     since,
   });
+  // A failed read fails the job: an empty list would say nothing is missing.
   const commits = await forge.listCommitsSince({
     ref: run.defaultBranch,
     since: since.toISOString(),
-  }).catch(() => []);
+  });
   const commitGaps = await findUndocumentedCommits({
     commits: commits.map((c) => ({
       id: c.sha,

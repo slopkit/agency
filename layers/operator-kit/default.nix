@@ -285,6 +285,7 @@ in
   files.".opencode/kit/agents/identities.ts".source = ../../src/agents/identities.ts;
   files.".opencode/kit/agents/machine-username.ts".source = ../../src/agents/machine-username.ts;
   files.".opencode/kit/errors.ts".source = ../../src/errors.ts;
+  files.".opencode/kit/forge/ci-failure.ts".source = ../../src/forge/ci-failure.ts;
   files.".opencode/kit/forge/gitlab.ts".source = ../../src/forge/gitlab.ts;
   files.".opencode/kit/forge/types.ts".source = ../../src/forge/types.ts;
   files.".opencode/kit/forge/note-role.ts".source = ../../src/forge/note-role.ts;
@@ -336,6 +337,7 @@ in
   files.".opencode/kit/tools/core/description.ts".source = ../../src/tools/core/description.ts;
   files.".opencode/kit/tools/core/gitlab-actions.ts".source = ../../src/tools/core/gitlab-actions.ts;
   files.".opencode/kit/tools/core/links.ts".source = ../../src/tools/core/links.ts;
+  files.".opencode/kit/tools/core/merge-push.ts".source = ../../src/tools/core/merge-push.ts;
   files.".opencode/kit/tools/core/project-root.ts".source = ../../src/tools/core/project-root.ts;
   files.".opencode/kit/tools/core/restart-job.ts".source = ../../src/tools/core/restart-job.ts;
   files.".opencode/kit/tools/core/session-transcripts.ts".source =

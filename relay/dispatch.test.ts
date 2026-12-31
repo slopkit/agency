@@ -7,11 +7,14 @@ import {
   dispatchAgentWork,
   resolveCloneFromEnv,
   type CreateSessionInputWithEnv,
+  type DispatchDeps,
   type RuntimeApi,
 } from "./dispatch.ts";
+import { operatorWork } from "./test-support.ts";
 import { abandonWaitingWakes, resetWakeWaits } from "./runtime-wait.ts";
 import { resetFailureNotes } from "./wake-silence.ts";
 import { mentionConversationKey } from "../src/runtime/session.ts";
+import { withEnv } from "../src/agents/fixtures/with-env.ts";
 import type { AgentWork } from "../src/relay/types.ts";
 import { decidePreflight } from "../src/agent-ci/preflight.ts";
 import {
@@ -39,31 +42,6 @@ function session(
     status: "running",
     ...partial,
   };
-}
-
-/**
- * Run `fn` with exactly `vars` applied to `process.env`, restoring every prior
- * value afterwards. A key mapped to `undefined` is deleted (the "absent" case);
- * a key omitted from the map is left untouched.
- */
-async function withEnv<T>(
-  vars: Record<string, string | undefined>,
-  fn: () => Promise<T>,
-): Promise<T> {
-  const saved = new Map<string, string | undefined>();
-  for (const [key, value] of Object.entries(vars)) {
-    saved.set(key, process.env[key]);
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  }
 }
 
 function mockClient(existing: RuntimeSession[] = []): {
@@ -164,20 +142,47 @@ const stewardWork: AgentWork = {
   mode: "agent",
 };
 
-const operatorWork: AgentWork = {
-  projectId: "102",
-  projectPath: "slopkit/agency",
-  mrIid: 47,
-  mrId: 4711,
-  role: "operator",
-  message: "@bot-operator have a look at this MR",
+const stewardMention: AgentWork = {
+  projectId: "99",
+  projectPath: "slopkit/child",
+  mrIid: 7,
+  mrId: 900,
+  role: "steward",
+  message: "@bot-steward please sweep",
   reason: "human_note",
   mode: "agent",
-  noteId: 61,
-  noteBody: "@bot-operator have a look at this MR",
+  noteId: 12,
+  noteBody: "@bot-steward please sweep",
   author: "alice",
   mrTitle: "Add auth",
-  mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
+  mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
+};
+
+/** A documentation MR whose documenter already posted its closing note. */
+const postedDocs: Pick<DispatchDeps, "resolveClone" | "preflight"> = {
+  resolveClone: async () => ({
+    cloneUrl: "https://gitlab.example/g/p.git",
+    branch: "docs/relay-table",
+  }),
+  preflight: async (w) =>
+    decidePreflight({
+      role: w.role,
+      mr: {
+        title: "docs: relay table",
+        labels: ["kit::docs", "status::approved"],
+        description: "",
+      },
+      notes: [{
+        id: 1,
+        body: "Merging once its pipeline is green.",
+        createdAt: "2026-11-19T06:36:42Z",
+        author: "bot-documenter",
+      }],
+      commits: [],
+      baseMessage: w.message,
+      labelEvents: [],
+      pipelineResult: w.pipelineResult,
+    }),
 };
 
 describe("wake delivery markers", () => {
@@ -240,29 +245,7 @@ describe("dispatchAgentWork", () => {
     };
     const result = await dispatchAgentWork(documenterWork, {
       client: mock.client,
-      resolveClone: async () => ({
-        cloneUrl: "https://gitlab.example/g/p.git",
-        branch: "docs/relay-table",
-      }),
-      preflight: async (w) =>
-        decidePreflight({
-          role: w.role,
-          mr: {
-            title: "docs: relay table",
-            labels: ["kit::docs", "status::approved"],
-            description: "",
-          },
-          notes: [{
-            id: 1,
-            body: "Merging once its pipeline is green.",
-            createdAt: "2026-11-19T06:36:42Z",
-            author: "bot-documenter",
-          }],
-          commits: [],
-          baseMessage: w.message,
-          labelEvents: [],
-          pipelineResult: w.pipelineResult,
-        }),
+      ...postedDocs,
     });
     expect(result.action).toBe("trigger");
     const message = String(mock.triggered[0]?.payload.message);
@@ -276,28 +259,7 @@ describe("dispatchAgentWork", () => {
       { ...work, role: "documenter", reason: "human_note" },
       {
         client: mock.client,
-        resolveClone: async () => ({
-          cloneUrl: "https://gitlab.example/g/p.git",
-          branch: "docs/relay-table",
-        }),
-        preflight: async (w) =>
-          decidePreflight({
-            role: w.role,
-            mr: {
-              title: "docs: relay table",
-              labels: ["kit::docs", "status::approved"],
-              description: "",
-            },
-            notes: [{
-              id: 1,
-              body: "Merging once its pipeline is green.",
-              createdAt: "2026-11-19T06:36:42Z",
-              author: "bot-documenter",
-            }],
-            commits: [],
-            baseMessage: w.message,
-            labelEvents: [],
-          }),
+        ...postedDocs,
       },
     );
     expect(result).toEqual({ id: "skip", action: "skip" });
@@ -386,17 +348,12 @@ describe("dispatchAgentWork", () => {
   });
 
   it("passes the role PAT as session env on the trigger", async () => {
-    const saved = process.env.KIT_TOKEN_DEVELOPER;
-    process.env.KIT_TOKEN_DEVELOPER = "dev-pat";
-    try {
+    await withEnv({ KIT_TOKEN_DEVELOPER: "dev-pat" }, async () => {
       const mock = mockClient();
       await dispatchAgentWork(work, { client: mock.client });
       expect(mock.triggered[0]?.env).toMatchObject({ GITLAB_TOKEN: "dev-pat" });
       expect(mock.triggered[0]?.env?.GITLAB_HOST).toBeTruthy();
-    } finally {
-      if (saved === undefined) delete process.env.KIT_TOKEN_DEVELOPER;
-      else process.env.KIT_TOKEN_DEVELOPER = saved;
-    }
+    });
   });
 
   it("sends no env for a role with no PAT, even with a group and another PAT", async () => {
@@ -845,38 +802,18 @@ describe("dispatchAgentWork", () => {
   });
 
   it("routes a steward mention to the shared day session", async () => {
-    const saved = {
-      date: process.env.KIT_STEWARD_DATE,
-      repoUrl: process.env.KIT_AGENCY_REPO_URL,
-      projectId: process.env.KIT_AGENCY_PROJECT_ID,
-      projectPath: process.env.KIT_AGENCY_PROJECT_PATH,
-    };
-    process.env.KIT_STEWARD_DATE = "2026-10-03";
-    process.env.KIT_AGENCY_REPO_URL =
-      "https://gitlab.example/slopkit/agency.git";
-    process.env.KIT_AGENCY_PROJECT_ID = "317";
-    process.env.KIT_AGENCY_PROJECT_PATH = "slopkit/agency";
-    try {
+    await withEnv({
+      KIT_STEWARD_DATE: "2026-10-03",
+      KIT_AGENCY_REPO_URL: "https://gitlab.example/slopkit/agency.git",
+      KIT_AGENCY_PROJECT_ID: "317",
+      KIT_AGENCY_PROJECT_PATH: "slopkit/agency",
+    }, async () => {
       const mock = mockClient();
       const preflight = vi.fn(async () => {
         throw new Error("preflight must not run for steward");
       });
       const result = await dispatchAgentWork(
-        {
-          projectId: "99",
-          projectPath: "slopkit/child",
-          mrIid: 7,
-          mrId: 900,
-          role: "steward",
-          message: "@bot-steward please sweep",
-          reason: "human_note",
-          mode: "agent",
-          noteId: 12,
-          noteBody: "@bot-steward please sweep",
-          author: "alice",
-          mrTitle: "Add auth",
-          mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
-        },
+        stewardMention,
         { client: mock.client, preflight },
       );
       expect(preflight).not.toHaveBeenCalled();
@@ -909,32 +846,15 @@ describe("dispatchAgentWork", () => {
         mrTitle: "Add auth",
         mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
       });
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        const envKey =
-          key === "date"
-            ? "KIT_STEWARD_DATE"
-            : key === "repoUrl"
-            ? "KIT_AGENCY_REPO_URL"
-            : key === "projectId"
-            ? "KIT_AGENCY_PROJECT_ID"
-            : "KIT_AGENCY_PROJECT_PATH";
-        if (value === undefined) delete process.env[envKey];
-        else process.env[envKey] = value;
-      }
-    }
+    });
   });
 
   it("forwards steward create-time env (Brave key + steward PAT)", async () => {
-    const saved = {
-      KIT_STEWARD_DATE: process.env.KIT_STEWARD_DATE,
-      KIT_TOKEN_STEWARD: process.env.KIT_TOKEN_STEWARD,
-      BRAVE_API_KEY: process.env.BRAVE_API_KEY,
-    };
-    process.env.KIT_STEWARD_DATE = "2026-10-03";
-    process.env.KIT_TOKEN_STEWARD = "steward-pat";
-    process.env.BRAVE_API_KEY = "brave-x";
-    try {
+    await withEnv({
+      KIT_STEWARD_DATE: "2026-10-03",
+      KIT_TOKEN_STEWARD: "steward-pat",
+      BRAVE_API_KEY: "brave-x",
+    }, async () => {
       const mock = mockClient();
       await dispatchAgentWork(
         {
@@ -954,18 +874,11 @@ describe("dispatchAgentWork", () => {
         GITLAB_TOKEN: "steward-pat",
         BRAVE_API_KEY: "brave-x",
       });
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
-    }
+    });
   });
 
   it("adds MR context when prompting an existing steward day session", async () => {
-    const saved = process.env.KIT_STEWARD_DATE;
-    process.env.KIT_STEWARD_DATE = "2026-10-03";
-    try {
+    await withEnv({ KIT_STEWARD_DATE: "2026-10-03" }, async () => {
       const existing = session({
         id: "steward-day",
         name: "agency-steward-2026-10-03",
@@ -973,21 +886,7 @@ describe("dispatchAgentWork", () => {
       });
       const mock = mockClient([existing]);
       const result = await dispatchAgentWork(
-        {
-          projectId: "99",
-          projectPath: "slopkit/child",
-          mrIid: 7,
-          mrId: 900,
-          role: "steward",
-          message: "@bot-steward please sweep",
-          reason: "human_note",
-          mode: "agent",
-          noteId: 12,
-          noteBody: "@bot-steward please sweep",
-          author: "alice",
-          mrTitle: "Add auth",
-          mrUrl: "https://gitlab.example/slopkit/child/-/merge_requests/7",
-        },
+        stewardMention,
         { client: mock.client },
       );
       expect(result).toEqual({ id: "steward-day", action: "prompt" });
@@ -1000,26 +899,18 @@ describe("dispatchAgentWork", () => {
       );
       expect(prompt).toContain("glab mr note -R slopkit/child 7");
       expect(prompt).toContain("@bot-steward please sweep");
-    } finally {
-      if (saved === undefined) delete process.env.KIT_STEWARD_DATE;
-      else process.env.KIT_STEWARD_DATE = saved;
-    }
+    });
   });
 
   it("routes an operator mention to the conversation-scoped session", async () => {
-    const saved = {
-      token: process.env.KIT_TOKEN_OPERATOR,
-      memory: process.env.KIT_MEMORY_GROUP,
-      host: process.env.GITLAB_HOST,
-      repoUrl: process.env.KIT_OPERATOR_REPO_URL,
-    };
-    process.env.KIT_TOKEN_OPERATOR = "operator-pat";
-    process.env.KIT_MEMORY_GROUP = "slopkit";
-    delete process.env.GITLAB_HOST;
-    // The clone URL assertion below is about the default; a runner (or a shell)
-    // that overrides the knob must not decide the expected value.
-    delete process.env.KIT_OPERATOR_REPO_URL;
-    try {
+    await withEnv({
+      KIT_TOKEN_OPERATOR: "operator-pat",
+      KIT_MEMORY_GROUP: "slopkit",
+      GITLAB_HOST: undefined,
+      // The clone URL assertion below is about the default; a runner (or a shell)
+      // that overrides the knob must not decide the expected value.
+      KIT_OPERATOR_REPO_URL: undefined,
+    }, async () => {
       const mock = mockClient();
       const preflight = vi.fn(async () => {
         throw new Error("preflight must not run for the operator");
@@ -1068,19 +959,7 @@ describe("dispatchAgentWork", () => {
         expect(name).not.toMatch(/^agency-102-47-operator$/);
       }
       expect(mock.created[0]?.name).not.toBe("agency-102-47-operator");
-    } finally {
-      for (const [key, value] of Object.entries(saved)) {
-        const envKey = key === "token"
-          ? "KIT_TOKEN_OPERATOR"
-          : key === "memory"
-          ? "KIT_MEMORY_GROUP"
-          : key === "repoUrl"
-          ? "KIT_OPERATOR_REPO_URL"
-          : "GITLAB_HOST";
-        if (value === undefined) delete process.env[envKey];
-        else process.env[envKey] = value;
-      }
-    }
+    });
   });
 
   it("reaches the same session for two mentions on the same MR", async () => {
@@ -1620,14 +1499,15 @@ describe("dispatchAgentWork", () => {
     expect(notifyFailure).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a token in a billing refusal out of the provider-refused note", async () => {
+  /** The note a wake leaves when the runtime refuses its prompt; it never holds the token. */
+  async function failureNote(refusal: (token: string) => string): Promise<string> {
     resetFailureNotes();
     const token = "glpat-dev-secret-token";
     const mock = mockClient([
       session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
     ]);
     mock.client.prompt = async () => {
-      throw new Error(`insufficient_balance_error ${token}`);
+      throw new Error(refusal(token));
     };
     const notifyFailure = vi.fn(
       async (_opts: { message: string }) => undefined,
@@ -1647,36 +1527,16 @@ describe("dispatchAgentWork", () => {
     await Promise.all(tasks);
     const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
     expect(note).not.toContain(token);
+    return note;
+  }
+
+  it("keeps a token in a billing refusal out of the provider-refused note", async () => {
+    const note = await failureNote((token) => `insufficient_balance_error ${token}`);
     expect(note).toContain("provider refused: insufficient balance");
   });
 
   it("redacts a token carried in runtime error text from the failure note", async () => {
-    resetFailureNotes();
-    const token = "glpat-dev-secret-token";
-    const mock = mockClient([
-      session({ id: "sess-idle", name: "agency-42-3-developer", status: "idle" }),
-    ]);
-    mock.client.prompt = async () => {
-      throw new Error(`runtime 502 from ${token}`);
-    };
-    const notifyFailure = vi.fn(
-      async (_opts: { message: string }) => undefined,
-    );
-    const tasks: Promise<void>[] = [];
-    await dispatchAgentWork(work, {
-      client: mock.client,
-      env: { KIT_TOKEN_DEVELOPER: token } as NodeJS.ProcessEnv,
-      notifyFailure,
-      transcripts: { streamEntriesSince: async () => 0 },
-      silentWakeWindowMs: 0,
-      sleep: async () => {},
-      scheduleRecover: (task) => {
-        tasks.push(task());
-      },
-    });
-    await Promise.all(tasks);
-    const note = String(notifyFailure.mock.calls[0]?.[0]?.message ?? "");
-    expect(note).not.toContain(token);
+    const note = await failureNote((token) => `runtime 502 from ${token}`);
     expect(note).toContain("[redacted]");
   });
 
@@ -1801,7 +1661,7 @@ describe("dispatchAgentWork", () => {
 });
 
 describe("resolveCloneFromEnv", () => {
-  it("clones target_branch for split / epic-split after merge", async () => {
+  async function clonedBranch(mode: AgentWork["mode"]): Promise<string> {
     const fetchFn = vi.fn(async (url: string) => {
       const u = String(url);
       if (u.includes("/merge_requests/")) {
@@ -1822,43 +1682,21 @@ describe("resolveCloneFromEnv", () => {
     globalThis.fetch = fetchFn as typeof fetch;
     try {
       const result = await resolveCloneFromEnv(
-        { ...work, mode: "split" },
+        { ...work, mode },
         { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
       );
-      expect(result.branch).toBe("main");
+      return result.branch;
     } finally {
       globalThis.fetch = prev;
     }
+  }
+
+  it("clones target_branch for split / epic-split after merge", async () => {
+    expect(await clonedBranch("split")).toBe("main");
   });
 
   it("clones source_branch for normal agent mode", async () => {
-    const fetchFn = vi.fn(async (url: string) => {
-      const u = String(url);
-      if (u.includes("/merge_requests/")) {
-        return new Response(
-          JSON.stringify({
-            source_branch: "spec/demo",
-            target_branch: "main",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(
-        JSON.stringify({ http_url_to_repo: "https://gitlab.example/g/p.git" }),
-        { status: 200 },
-      );
-    });
-    const prev = globalThis.fetch;
-    globalThis.fetch = fetchFn as typeof fetch;
-    try {
-      const result = await resolveCloneFromEnv(
-        { ...work, mode: "agent" },
-        { GITLAB_TOKEN: "tok", GITLAB_HOST: "gitlab.example" },
-      );
-      expect(result.branch).toBe("spec/demo");
-    } finally {
-      globalThis.fetch = prev;
-    }
+    expect(await clonedBranch("agent")).toBe("spec/demo");
   });
 
   it("reads the pull request on GitHub, whatever the wake already knows", async () => {
@@ -2201,11 +2039,9 @@ describe("dispatchAgentWork and the MR session index", () => {
   it("records nothing for a session that is not MR-named", async () => {
     const mock = mockClient();
     const index = collector();
-    await withEnv({ KIT_STEWARD_SESSION_DATE: "2026-11-12" }, async () => {
-      await dispatchAgentWork(stewardWork, {
-        client: mock.client,
-        recordSession: index.recordSession,
-      });
+    await dispatchAgentWork(stewardWork, {
+      client: mock.client,
+      recordSession: index.recordSession,
     });
     expect(index.calls).toEqual([]);
   });

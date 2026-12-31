@@ -75,11 +75,6 @@ export function hostedTenantId(account: HostedAccount): string {
   return `gh-${account.id}`;
 }
 
-/** The id tenants had before they were keyed on the account id. */
-export function legacyHostedTenantId(login: string): string {
-  return `gh-${loginKey(login)}`;
-}
-
 /** The account a delivery's payload names, or null when it names none. */
 export function deliveryAccount(payload: {
   installation?: { account?: { id?: unknown; login?: unknown } };

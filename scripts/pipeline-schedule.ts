@@ -26,14 +26,11 @@ import {
 } from "../src/gitlab/http.ts";
 import {
   attributeSchedules,
-  DAILY_LANES,
   type DailyLane,
   type ScheduleLeftover,
   type ScheduleRef,
   type ScheduleVariable,
 } from "./daily-lanes.ts";
-
-export type { ScheduleRef, ScheduleVariable };
 
 export type SchedulePayload = {
   description: string;
@@ -81,8 +78,6 @@ export type EnsureScheduleOpts = {
   project: string;
   lane: DailyLane;
   payload: SchedulePayload;
-  /** The catalog an unattributable `kit:` row is measured against. */
-  lanes?: readonly DailyLane[];
   /**
    * Read and report, change nothing. A deletion cannot be undone, so the pass
    * that names it before it happens is part of the reconcile, not a nicety.
@@ -121,11 +116,7 @@ export async function ensureSchedule(opts: EnsureScheduleOpts): Promise<void> {
     path: `${base}?per_page=100`,
     error: "list schedules",
   }) ?? [];
-  const attribution = attributeSchedules(
-    schedules,
-    lane,
-    opts.lanes ?? DAILY_LANES,
-  );
+  const attribution = attributeSchedules(schedules, lane);
 
   // Before anything is deleted: a row this repo cannot attribute is a person's
   // decision, not this script's. A dry run reports the whole picture first and

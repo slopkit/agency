@@ -39,22 +39,27 @@
  * misconfigured.
  */
 import type { FetchImpl } from "../src/util/fetch.ts";
-import { errorMessage } from "../src/errors.ts";
 import { cliFlags } from "../src/util/cli-args.ts";
-import { readdirSync } from "node:fs";
+import {
+  cardUrl,
+  DEFAULT_HOST,
+  imageUrl,
+  layerImageUrl,
+  readRegistryTag,
+  workspaceRoles,
+  type RegistryHead,
+} from "../src/ci/registry.ts";
+
+export { cardUrl, imageUrl, layerImageUrl, workspaceRoles };
 
 /** The tolerance between this run's start and a fresh tag's timestamp. */
 const DEFAULT_SKEW_S = 300;
-/** One probe; a registry that has not answered in this long has not answered. */
-const PROBE_TIMEOUT_MS = 15_000;
 
 export const USAGE =
   "usage: assert-publish-freshness.ts --started ISO [--host H] [--tag T]... [--immutable-tag T]... [--role R]... [--layer L]... [--unchanged T]... [--skew-s S]";
 
 /** One answer: what the registry said about a tag, or the error the read threw. */
-export type ReadAnswer =
-  | { status: number; lastModified: string | null }
-  | { error: string };
+export type ReadAnswer = RegistryHead;
 
 /** What the answer means for this run. The check asks this, not the status. */
 export type TagVerdict =
@@ -92,45 +97,6 @@ export type Options = {
   started: Date;
   skewS: number;
 };
-
-/** `agents/agency-<role>`, i.e. every directory the publish loop walks. */
-export function workspaceRoles(dir = "agents"): string[] {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((e) => e.isDirectory() && e.name.startsWith("agency-"))
-    .map((e) => e.name.slice("agency-".length))
-    .sort();
-}
-
-/**
- * The registry's tag-card address, and the one place it is built.
- *
- * Both kinds keep a tag card at `name/tags/tag`, which is where the CLI has
- * written cards since slopkit/rig 0.5.1 (`cards under /tags/`). The 2026-12-06
- * probe that found an agent's `/tags/tag` absent ran before any agent publish
- * on that CLI had succeeded; the `name@tag` cards it did find are the 0.4.x
- * writes, frozen at 2026-11-29, and reading them calls every fresh agent tag
- * stale or absent. Neither is a publish ref: the publisher writes `name:tag`
- * since the CLI reserved `@` for a runner, so the write and read grammars live
- * apart on purpose.
- */
-export function cardUrl(
-  host: string,
-  kind: "agents" | "layers",
-  name: string,
-  tag: string,
-): string {
-  const image = kind === "agents" ? `agency-${name}` : name;
-  return `https://${host}/${kind}/${image}/tags/${tag}`;
-}
-
-export function imageUrl(host: string, role: string, tag: string): string {
-  return cardUrl(host, "agents", role, tag);
-}
-
-/** A layer image, which the registry keys under `layers/` rather than `agents/`. */
-export function layerImageUrl(host: string, layer: string, tag: string): string {
-  return cardUrl(host, "layers", layer, tag);
-}
 
 /**
  * What one answer means for a run that started at `startedMs`.
@@ -219,24 +185,6 @@ export function failureLine(reading: TagReading): string {
   return `ERROR: ${reading.verdict.toUpperCase()} ${reading.role}@${reading.tag} ${reading.detail}`;
 }
 
-/** One HEAD, with its headers: what the registry holds for this tag. */
-async function readTag(
-  fetchImpl: FetchImpl,
-  url: string,
-): Promise<ReadAnswer> {
-  try {
-    const res = await fetchImpl(url, {
-      method: "HEAD",
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-    });
-    const lastModified = res.headers.get("last-modified");
-    await res.body?.cancel();
-    return { status: res.status, lastModified };
-  } catch (e) {
-    return { error: errorMessage(e) };
-  }
-}
-
 export type FreshnessOptions = {
   host: string;
   roles: string[];
@@ -287,7 +235,7 @@ export async function checkPublishFreshness(
   ];
   for (const target of targets) {
     for (const tag of opts.tags) {
-      const answer = await readTag(opts.fetchImpl, target.url(tag));
+      const answer = await readRegistryTag(opts.fetchImpl, target.url(tag));
       const classified = classifyTagAnswer(
         answer,
         startedMs,
@@ -329,7 +277,7 @@ export async function checkPublishFreshness(
 }
 
 export function parseArgs(argv: string[]): Options | { error: string } {
-  let host = "repo.slopkit.dev";
+  let host = DEFAULT_HOST;
   let started: Date | null = null;
   let skewS = DEFAULT_SKEW_S;
   const tags: string[] = [];

@@ -27,9 +27,8 @@ export type SessionControlClient = {
 /**
  * Build a session-control client from the runtime env.
  *
- * Returns `null` when the runtime is not configured: `fromEnv` throws when
- * `RIG_RUNTIME_URL` or `KIT_SESSION_CONTROL_TOKEN` is falsy (empty string
- * included), so a half-set pair lands here too. Callers then return a "runtime
+ * Returns `null` when the runtime is not configured: `fromEnv` throws when the
+ * URL or the control token is empty. Callers then return a "runtime
  * client not configured" result instead of throwing at the model.
  *
  * The operator session receives both variables through `operatorCreateEnv`,

@@ -210,11 +210,7 @@ export async function main(options: LinkPlanMainOptions = {}): Promise<number> {
     );
 
     if (!apply) continue;
-    // `collectPushItems` walks a root, so it hands back absolute paths; a
-    // relative one would double the root if we always joined.
-    const absolute = isAbsolute(item.path)
-      ? item.path
-      : join(root, item.path);
+    const absolute = join(root, item.path);
     const md = await readFile(absolute, "utf8");
     await writeFile(
       absolute,

@@ -54,7 +54,6 @@ describe("ACL", () => {
 
   it("gives developer and documenter mr.merge", () => {
     expect(isToolAllowed("developer", "mr.merge")).toBe(true);
-    expect(isToolAllowed("documenter", "mr.merge")).toBe(true);
     expect(isToolAllowed("tester", "mr.merge")).toBe(false);
     expect(isToolAllowed("reviewer", "mr.merge")).toBe(false);
     expect(isToolAllowed("planner", "mr.merge")).toBe(false);

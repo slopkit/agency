@@ -81,9 +81,7 @@ function fromRow(row: Record<string, unknown>): Subscription {
     conversationId: String(row.conversation_id ?? ""),
     projectId: String(row.project_id ?? ""),
     object: String(row.object ?? "all") as Subscription["object"],
-    createdAt: row.created_at == null
-      ? new Date().toISOString()
-      : new Date(row.created_at as string | number | Date).toISOString(),
+    createdAt: new Date(row.created_at as string | number | Date).toISOString(),
   };
   if (row.project_path != null) out.projectPath = String(row.project_path);
   const mrIid = Number(row.mr_iid ?? 0);
@@ -232,11 +230,7 @@ function createJsonStore(path: string): SubscriptionStore {
         if (rows.some((r) => subscriptionKey(r) === key)) {
           return ok({ created: false });
         }
-        const row: Subscription = { ...sub };
-        if (sub.mrIid === undefined) delete row.mrIid;
-        if (sub.ref === undefined) delete row.ref;
-        if (sub.projectPath === undefined) delete row.projectPath;
-        rows.push(row);
+        rows.push({ ...sub });
         await writeAll(rows);
         return ok({ created: true });
       });

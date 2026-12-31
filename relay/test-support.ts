@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { RuntimeSession } from "@slopkit/runtime-client";
+import type { AgentWork } from "../src/relay/types.ts";
 import type {
   CreateSessionInputWithEnv,
   RuntimeApi,
@@ -9,6 +10,22 @@ import {
   createRelayObservability,
   setRelayObservability,
 } from "./observability.ts";
+
+export const operatorWork: AgentWork = {
+  projectId: "102",
+  projectPath: "slopkit/agency",
+  mrIid: 47,
+  mrId: 4711,
+  role: "operator",
+  message: "@bot-operator have a look at this MR",
+  reason: "human_note",
+  mode: "agent",
+  noteId: 61,
+  noteBody: "@bot-operator have a look at this MR",
+  author: "alice",
+  mrTitle: "Add auth",
+  mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
+};
 
 export function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -28,8 +45,6 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
   deleted: string[];
   resumed: string[];
   getByName: string[];
-  listCalls: number;
-  order: string[];
 } {
   const byName = new Map(
     existing.filter((s) => s.name).map((s) => [s.name as string, s]),
@@ -40,23 +55,17 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
   const deleted: string[] = [];
   const resumed: string[] = [];
   const getByName: string[] = [];
-  const order: string[] = [];
-  const counters = { listCalls: 0 };
 
   const client = {
     getByName(name: string) {
       getByName.push(name);
-      order.push("getByName");
       return Promise.resolve(byName.get(name) ?? null);
     },
     list() {
-      counters.listCalls += 1;
-      order.push("list");
       return Promise.resolve([...byName.values()]);
     },
     create(input: CreateSessionInputWithEnv) {
       created.push(input);
-      order.push("create");
       const next = session({
         id: `sess-${created.length}`,
         name: input.name,
@@ -68,12 +77,10 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
     },
     prompt(s: RuntimeSession, prompt: string) {
       prompted.push({ id: s.id, prompt });
-      order.push("prompt");
       return Promise.resolve();
     },
     resume(id: string) {
       resumed.push(id);
-      order.push("resume");
       const found = [...byName.values()].find((s) => s.id === id);
       if (!found) return Promise.reject(new Error(`resume ${id}: not found`));
       const next = { ...found, status: "idle" };
@@ -82,7 +89,6 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
     },
     trigger(input: TriggerInput) {
       triggered.push(input);
-      order.push("trigger");
       return Promise.resolve({
         ok: true,
         status: 202,
@@ -91,7 +97,6 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
     },
     delete(id: string) {
       deleted.push(id);
-      order.push("delete");
       for (const [name, s] of byName) {
         if (s.id === id || name === id) byName.delete(name);
       }
@@ -107,10 +112,6 @@ export function mockRuntimeClient(existing: RuntimeSession[] = []): {
     deleted,
     resumed,
     getByName,
-    order,
-    get listCalls() {
-      return counters.listCalls;
-    },
   };
 }
 

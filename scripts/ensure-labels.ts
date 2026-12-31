@@ -19,16 +19,6 @@ import { LABEL_CATALOG, type LabelDefinition } from "../src/gitlab/labels.ts";
 
 const dryRun = process.argv.includes("--dry-run");
 
-export function labelPayload(
-  label: LabelDefinition,
-): { name: string; color: string; description: string } {
-  return {
-    name: label.name,
-    color: label.color,
-    description: label.description,
-  };
-}
-
 /**
  * Write one label. The endpoint, token, and project are read here rather than
  * at import, so a test can point this at a different environment and the
@@ -54,7 +44,7 @@ export async function upsertLabel(
     token: gitlabToken(env),
     ...(opts.fetchImpl ? { fetchFn: opts.fetchImpl as typeof fetch } : {}),
   }));
-  const action = await forge.upsertLabel(labelPayload(label));
+  const action = await forge.upsertLabel(label);
   console.log(`${action} ${label.name} ${label.color}`);
 }
 

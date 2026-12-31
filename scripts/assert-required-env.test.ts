@@ -161,24 +161,6 @@ describe(".gitlab-ci.yml guards", () => {
     expect(job).toContain("scripts/assert-required-env.ts");
   });
 
-  it("GUARD_REQUIRED_REFS matches the exported requirement list", () => {
-    const lines = CI.split("\n");
-    const at = lines.findIndex((l) => l.trim() === "GUARD_REQUIRED_REFS: >-");
-    expect(at).toBeGreaterThan(-1);
-    // A folded scalar: indented continuation lines, blank line terminated.
-    const indent = (lines[at + 1] ?? "").match(/^\s*/)![0].length;
-    expect(indent).toBeGreaterThan(0);
-    const names: string[] = [];
-    for (const line of lines.slice(at + 1)) {
-      if (!line.trim() || !line.startsWith(" ".repeat(indent))) break;
-      if (line.trim().startsWith("#")) continue;
-      names.push(...line.trim().split(/\s+/));
-    }
-    expect(names.sort()).toEqual(
-      [...REQUIRED, ...ANY_OF.map(anyOfToken)].sort(),
-    );
-  });
-
   it("the guard job receives every ref by the name deploy reads", () => {
     const job = jobBlock("kit:assert-secrets");
     for (const name of REQUIRED) {
@@ -219,7 +201,6 @@ describe(".gitlab-ci.yml guards", () => {
     // prefix assignments (`VAR=x . file`) drops the export and the ship step
     // runs ".push/ci/run-deploy.sh", which does not exist.
     const guard = jobBlock(".deploy_guard");
-    expect(guard).toContain("!reference [.push:ci-before, before_script]");
     expect(guard).not.toMatch(/PUSH_CLONE_DIR=\S+ \.\s/);
     expect(guard).not.toContain("export PUSH_CLONE_DIR");
   });

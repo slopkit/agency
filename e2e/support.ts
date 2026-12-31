@@ -152,8 +152,6 @@ export type Route = {
   answer: RouteAnswer | RouteHandler;
 };
 
-export type RouteServer = LocalServer;
-
 function sendAnswer(res: ServerResponse, answer: RouteAnswer): void {
   if ("json" in answer) {
     json(res, answer.status ?? 200, answer.json, answer.headers);
@@ -167,7 +165,7 @@ function sendAnswer(res: ServerResponse, answer: RouteAnswer): void {
  * pattern answers its status, headers and JSON or raw body; a miss answers
  * 404 and a throwing handler answers 500.
  */
-export async function startRouteServer(routes: Route[]): Promise<RouteServer> {
+export async function startRouteServer(routes: Route[]): Promise<LocalServer> {
   return await listen(async (_req: IncomingMessage, res: ServerResponse, request: RecordedRequest) => {
     for (const route of routes) {
       if (route.method !== request.method) continue;
@@ -206,12 +204,8 @@ export function compareRoute(changedPaths: () => string[]): Route {
 }
 
 /** GitLab's raw-file endpoint, missing by default. */
-export function rawFileRoute(
-  answer: RouteAnswer | RouteHandler = {
-    status: 404,
-    json: { message: "404 File Not Found" },
-  },
-): Route {
+export function rawFileRoute(): Route {
+  const answer = { status: 404, json: { message: "404 File Not Found" } };
   return { method: "GET", path: /\/repository\/files\//, answer };
 }
 

@@ -41,7 +41,6 @@
     if (opts.body) headers["Content-Type"] = "application/json";
     return fetch(path, {
       method: opts.method || "GET",
-      credentials: "same-origin",
       headers: headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     }).then(function (res) {

@@ -5,6 +5,10 @@
  */
 import type { CiEvent } from "../../src/forge/events.ts";
 import {
+  judgeFailedRun,
+  type CiFailureJudgement,
+} from "../../src/forge/ci-failure.ts";
+import {
   ciWakeMessage,
   decidePipelineWake,
   leadingFailures,
@@ -14,10 +18,15 @@ import {
   ciCapKey,
   defaultReadMr,
   defaultReadMrPipelines,
+  defaultReadRunJobs,
 } from "../env-deps.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { missingRuntime, type RunWork } from "./shared.ts";
-import type { ReadMrFn, ReadMrPipelinesFn } from "../../src/relay/types.ts";
+import type {
+  ReadMrFn,
+  ReadMrPipelinesFn,
+  ReadRunJobsFn,
+} from "../../src/relay/types.ts";
 
 export type CiHandlerInput = {
   projectId: string;
@@ -25,6 +34,7 @@ export type CiHandlerInput = {
   dispatchDeps: DispatchDeps | null;
   readMr?: ReadMrFn;
   readMrPipelines?: ReadMrPipelinesFn;
+  readRunJobs?: ReadRunJobsFn;
   ciCapNotified: Set<string>;
   run: RunWork;
 };
@@ -49,13 +59,14 @@ export async function handleCiEvent(
   }
   const readMr = ctx.readMr ?? defaultReadMr;
   const readPipelines = ctx.readMrPipelines ?? defaultReadMrPipelines;
+  const readRunJobs = ctx.readRunJobs ?? defaultReadRunJobs;
   const mr = await readMr({
     projectId: ctx.projectId,
     mrIid,
     token: ctx.apiToken,
   });
   if (!mr) return null;
-  // Only the failure cap counts earlier pipelines.
+  // Only a failed pipeline reads earlier pipelines and its own run's jobs.
   const pipelines = status === "failed"
     ? await readPipelines({
       projectId: ctx.projectId,
@@ -63,11 +74,36 @@ export async function handleCiEvent(
       token: ctx.apiToken,
     }).catch(() => [])
     : [];
+  const judgements = new Map<number, Promise<CiFailureJudgement>>();
+  const judgeRun = (runId: number): Promise<CiFailureJudgement> => {
+    let pending = judgements.get(runId);
+    if (!pending) {
+      pending = runId > 0
+        ? readRunJobs({
+          projectId: ctx.projectId,
+          runId,
+          token: ctx.apiToken,
+        }).then(
+          (jobs) => judgeFailedRun(jobs),
+          () => "unknown" as const,
+        )
+        : Promise.resolve<CiFailureJudgement>("unknown");
+      judgements.set(runId, pending);
+    }
+    return pending;
+  };
+  const runJudgement = status === "failed"
+    ? await judgeRun(event.runId)
+    : "unknown";
+  const consecutiveFailures = status === "failed"
+    ? await leadingFailures(pipelines, judgeRun)
+    : 0;
   const decision = decidePipelineWake({
     pipelineStatus: status,
     labels: mr.labels,
     mrState: mr.state,
-    consecutiveFailures: leadingFailures(pipelines),
+    runJudgement: status === "failed" ? runJudgement : undefined,
+    consecutiveFailures,
     capAlreadyNotified: ctx.ciCapNotified.has(
       ciCapKey(ctx.projectId, mrIid),
     ),

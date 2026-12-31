@@ -18,10 +18,7 @@ import { STATUS, parseMrStatus } from "../gitlab/labels.ts";
  * It is an in-MR run: the branch belongs to a merge request that is still
  * open, so the work lands on that branch and the same reviewer reads it.
  */
-export function buildDocumentStepMessage(opts: {
-  mrIid: number;
-  labels: readonly string[];
-}): string {
+export function buildDocumentStepMessage(opts: { mrIid: number }): string {
   return [
     `MR !${opts.mrIid} is tested (\`${STATUS.testingDone}\`).`,
     `Set \`${STATUS.documenting}\`, then follow persona-documenter: document this change on this branch, or skip.`,
@@ -61,7 +58,7 @@ export function stateWakeMessage(
 ): string | null {
   const status = parseMrStatus([...labels]);
   if (role === "documenter" && status === STATUS.testingDone) {
-    return buildDocumentStepMessage({ mrIid, labels });
+    return buildDocumentStepMessage({ mrIid });
   }
   if (role === "reviewer" && status === STATUS.documented) {
     return buildDocsReviewMessage({ mrIid });

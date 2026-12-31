@@ -349,8 +349,6 @@ describe("specs", () => {
         inbox: EMPTY_INBOX.inbox,
       }),
       collectSpecs: async () => [],
-    collectTask: async () => ({}) as never,
-    postComment: async () => ({ id: 1 }),
     });
     const session = await seedSession(deps);
     const result = await call(deps, {
@@ -875,8 +873,6 @@ describe("console through the relay handler", () => {
     const handlerPromise = handler(req, res);
     const result = await done;
     await handlerPromise;
-    // It used to be a public JSON snapshot; the console now owns it and the
-    // debug page reads it with the session cookie.
     expect(result.status).toBe(401);
   });
 

@@ -360,11 +360,10 @@ export function ciRunFromEnv(
 }
 
 type RunCall = <T>(label: string, call: () => Promise<T>) => Promise<T>;
-type ReadCall = <T>(label: string, call: () => Promise<T>) => Promise<T>;
 
 function retryRunner(
   opts: DailySessionReplacementInputs,
-): { run: RunCall; read: ReadCall } {
+): { run: RunCall; read: RunCall } {
   const retry: DispatchRetryOpts = opts.retrySleep
     ? { sleep: opts.retrySleep }
     : {};
@@ -377,7 +376,7 @@ function retryRunner(
    * retries it) rather than as the raw client error a pipeline cannot act on.
    * A refusal inside the same call is still a refusal.
    */
-  const read: ReadCall = async (label, call) => {
+  const read: RunCall = async (label, call) => {
     try {
       return await run(label, call);
     } catch (error) {
@@ -464,7 +463,7 @@ async function replaceNonLive(
   opts: DailySessionReplacementInputs,
   existing: DailySessionRef | null,
   run: RunCall,
-  read: ReadCall,
+  read: RunCall,
 ): Promise<
   | { outcome: "accepted"; id: string; verdict: "accepted" | "verified-started" }
   | { outcome: "refused"; error: DispatchUnconfirmedError }

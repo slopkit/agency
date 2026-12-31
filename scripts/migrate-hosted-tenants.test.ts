@@ -146,18 +146,16 @@ describe("migrate-hosted-tenants", () => {
     for (const write of [false, true]) {
       const db = legacyDb();
       const query = db.query.bind(db);
-      db.query = async (text: string, params?: unknown[]) => {
+      db.query = async (text: string) => {
         if (text.includes("information_schema")) {
           const r = await query(text);
           return { rows: [...r.rows, ...["legacy_id", "tenant_id", "installation_id", "target_written"].map((c) => ({ table_name: "agency_hosted_migration", column_name: c }))] as never[] };
         }
         if (text.startsWith("select") && text.includes("from agency_hosted_migration")) {
-          sqlParams.push(params);
           return { rows: [{ legacy_id: "gh-acme", tenant_id: "gh-9", installation_id: 600, target_written: false }] as never[] };
         }
         return query(text);
       };
-      const sqlParams: unknown[] = [];
       const lines: string[] = [];
       await runMigration({ write, map: new Map([["gh-acme", 501]]), forget: new Set(["gh-acme"]) }, {
         db, app, secrets: { get: async () => null, put: async () => {}, remove: async () => {} },

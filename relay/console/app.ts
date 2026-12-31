@@ -110,7 +110,6 @@ export type ConsoleDeps = {
   fetchFn?: typeof fetch;
   /** Directory holding the app files; defaults to `relay/ui`. */
   uiDir?: string;
-  now?: () => number;
 };
 
 const SESSION_COOKIE = "kit_console";

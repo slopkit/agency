@@ -88,37 +88,8 @@ describe("ensureMemoryRepo", () => {
       calls.push(args);
       return { code: 0, stdout: "", stderr: "" };
     };
-    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url);
-      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
-        return new Response("{}", { status: 404 });
-      }
-      if (u.includes("/namespaces")) {
-        return new Response(
-          JSON.stringify([
-            { id: 3, path: "dev-agency", full_path: "dev-agency" },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (u.endsWith("/projects") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            id: 11,
-            path_with_namespace: "dev-agency/kit-memory",
-            http_url_to_repo:
-              "https://gitlab.example/dev-agency/kit-memory.git",
-            default_branch: "main",
-          }),
-          { status: 201 },
-        );
-      }
-      return new Response("bad", { status: 500 });
-    });
+    const fetchFn = memoryFetch("https://gitlab.example/dev-agency/kit-memory.git");
 
-    const { mkdtemp } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const root = await mkdtemp(join(tmpdir(), "kit-mem-repo-"));
 
     const repo = await ensureMemoryRepo({
@@ -166,33 +137,7 @@ describe("ensureMemoryRepo", () => {
       }
       return { code: 0, stdout: "", stderr: "" };
     };
-    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url);
-      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
-        return new Response("{}", { status: 404 });
-      }
-      if (u.includes("/namespaces")) {
-        return new Response(
-          JSON.stringify([
-            { id: 3, path: "dev-agency", full_path: "dev-agency" },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (u.endsWith("/projects") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            id: 11,
-            path_with_namespace: "dev-agency/kit-memory",
-            http_url_to_repo:
-              "https://gitlab.example/dev-agency/kit-memory.git",
-            default_branch: "main",
-          }),
-          { status: 201 },
-        );
-      }
-      return new Response("bad", { status: 500 });
-    });
+    const fetchFn = memoryFetch("https://gitlab.example/dev-agency/kit-memory.git");
 
     const repo = await ensureMemoryRepo({
       cfg,
@@ -238,33 +183,7 @@ describe("ensureMemoryRepo", () => {
       }
       return { code: 0, stdout: "", stderr: "" };
     };
-    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
-      const u = String(url);
-      if (u.includes("/projects/") && (!init || !init.method || init.method === "GET")) {
-        return new Response("{}", { status: 404 });
-      }
-      if (u.includes("/namespaces")) {
-        return new Response(
-          JSON.stringify([
-            { id: 3, path: "dev-agency", full_path: "dev-agency" },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (u.endsWith("/projects") && init?.method === "POST") {
-        return new Response(
-          JSON.stringify({
-            id: 11,
-            path_with_namespace: "dev-agency/kit-memory",
-            http_url_to_repo:
-              "https://gitlab.example/dev-agency/kit-memory.git",
-            default_branch: "main",
-          }),
-          { status: 201 },
-        );
-      }
-      return new Response("bad", { status: 500 });
-    });
+    const fetchFn = memoryFetch("https://gitlab.example/dev-agency/kit-memory.git");
 
     const opts = {
       cfg,
@@ -563,9 +482,6 @@ describe("commitAndPush", () => {
   });
 
   it("authenticates through a per-call askpass helper that does not survive", async () => {
-    const { mkdtemp, mkdir } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const dir = await mkdtemp(join(tmpdir(), "kit-mem-push-"));
     await mkdir(join(dir, ".git"), { recursive: true });
 
@@ -650,9 +566,6 @@ const memoryFetch = (httpUrl: string) =>
 
 describe("ensureMemoryRepo remote hygiene", () => {
   it("rewrites origin to the plain URL after a fresh clone", async () => {
-    const { mkdtemp } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const root = await mkdtemp(join(tmpdir(), "kit-mem-plain-"));
     const calls: string[][] = [];
     const netCalls: Array<{ verb: string; args: string[]; env?: NodeJS.ProcessEnv }> = [];
@@ -783,9 +696,6 @@ describe("ensureMemoryRepo seeding", () => {
   });
 
   it("pushes the seeded stubs with the configured token, not anonymously", async () => {
-    const { mkdtemp, mkdir } = await import("node:fs/promises");
-    const { tmpdir } = await import("node:os");
-    const { join } = await import("node:path");
     const root = await mkdtemp(join(tmpdir(), "kit-mem-seed-"));
     await mkdir(join(root, ".kit-memory", ".git"), { recursive: true });
 
@@ -878,6 +788,23 @@ describe("askpass helper body", () => {
     };
     await withAskpass(dir, "ghs_x", runGit, ["fetch", "origin"], "x-access-token");
     expect(user).toBe("x-access-token");
+  });
+
+  it("leaves the person's own ~/.git-credentials alone", async () => {
+    const { mkdtemp, readFile, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const home = await mkdtemp(join(tmpdir(), "kit-askpass-home-"));
+    const credentials = join(home, ".git-credentials");
+    await writeFile(credentials, "https://me:mine@example.invalid\n");
+    vi.stubEnv("HOME", home);
+    try {
+      const runGit: RunGit = async () => ({ code: 0, stdout: "", stderr: "" });
+      await withAskpass(home, "s3cret", runGit, ["fetch", "origin"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await readFile(credentials, "utf8")).toBe("https://me:mine@example.invalid\n");
   });
 
   it("does not leave an empty .git behind when it had to create one", async () => {

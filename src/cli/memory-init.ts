@@ -89,13 +89,9 @@ export async function memoryInit(opts: {
     log(`created ${repo}`);
   }
 
-  const installations = org
-    ? json<{ installations: Installation[] }>(
-      await gh(["api", `orgs/${owner}/installations`]),
-    )?.installations
-    : json<{ installations: Installation[] }>(
-      await gh(["api", "user/installations"]),
-    )?.installations;
+  const installations = json<{ installations: Installation[] }>(
+    await gh(["api", org ? `orgs/${owner}/installations` : "user/installations"]),
+  )?.installations;
   const installation = installations?.find((i) => i.app_slug === app);
   const settingsUrl = org
     ? `https://github.com/organizations/${owner}/settings/installations${installation ? `/${installation.id}` : ""}`

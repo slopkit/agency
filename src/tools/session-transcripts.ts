@@ -21,18 +21,7 @@ export function createSessionTranscriptsTool(ctx: ToolContext) {
     }),
     async run({ data }) {
       return {
-        output: await sessionTranscripts(ctx, {
-          ...(data.sinceDays !== undefined
-            ? { sinceDays: data.sinceDays }
-            : {}),
-          ...(data.role !== undefined ? { role: data.role } : {}),
-          ...(data.includeExcerpts !== undefined
-            ? { includeExcerpts: data.includeExcerpts }
-            : {}),
-          ...(data.maxSessions !== undefined
-            ? { maxSessions: data.maxSessions }
-            : {}),
-        }),
+        output: await sessionTranscripts(ctx, data),
       };
     },
   });

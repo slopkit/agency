@@ -25,7 +25,7 @@ DRY_ROLE="agency-developer"
 # 2026-11-29 (slopkit/rig docs/adr/2026-11-29-universal-address-oci-images-adr.md),
 # so a tag follows `:`; a ref with `@` is refused before the registry is read.
 # The freshness read-back asks for a tag *card*, `name/tags/tag` for an agent
-# and a layer alike (`assert-publish-freshness.ts` owns the address).
+# and a layer alike (`src/ci/registry.ts` owns the address).
 # Do not delete characters everywhere: the publish ref and the card address are
 # different forms on purpose.
 REF_SHAPE="name:tag"

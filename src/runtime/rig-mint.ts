@@ -19,7 +19,7 @@
 
 import { errorMessage } from "../errors.ts";
 import type { FetchImpl } from "../util/fetch.ts";
-import { mintRigToken } from "./rig-admin.ts";
+import { mintRigToken, rigAdminFetch } from "./rig-admin.ts";
 import { CONTROL_TOKEN_UPLOAD } from "./session-control.ts";
 
 export { mintRigToken, type MintedToken, type MintRequest } from "./rig-admin.ts";
@@ -157,16 +157,14 @@ export async function refreshOperatorControlToken(
     else controlExpiry.set(key, previous);
     return false;
   }
-  const url = (env.RIG_RUNTIME_URL || "").trim().replace(/\/+$/, "");
+  const url = (env.RIG_RUNTIME_URL || "").trim();
   const admin = (env.RIG_RUNTIME_TOKEN || "").trim();
   try {
-    const res = await fetchFn(
-      `${url}/v1/sessions/${encodeURIComponent(session.id)}/files?path=${encodeURIComponent(CONTROL_TOKEN_UPLOAD)}`,
-      {
-        method: "POST",
-        headers: { authorization: `Bearer ${admin}`, "content-type": "application/octet-stream" },
-        body: fresh.token,
-      },
+    const res = await rigAdminFetch(
+      { baseUrl: url, bearer: admin, fetchFn },
+      "POST",
+      `/v1/sessions/${encodeURIComponent(session.id)}/files?path=${encodeURIComponent(CONTROL_TOKEN_UPLOAD)}`,
+      { body: fresh.token, contentType: "application/octet-stream" },
     );
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     return true;

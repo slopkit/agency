@@ -94,9 +94,11 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | Create-time session env, relay trigger and daily lanes | `src/runtime/role-env.ts` — `roleCreateEnv` | Review |
 | The four MR prompt lines | `relay/prompts.ts` — `mrHeadLines` | Review |
 | A conversation session's mention-wake create-or-prompt flow | `relay/session-lifecycle.ts` — `dispatchConversationSession` | Review |
-| Rig supervisor admin REST calls (tokens, secrets) | `src/runtime/rig-admin.ts` — `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
+| Registry tag-card address and bare HEAD probe | `src/ci/registry.ts` — `DEFAULT_HOST`, `cardUrl`, `imageUrl`, `layerImageUrl`, `workspaceRoles`, `readRegistryTag` | Review |
+| Rig supervisor admin REST calls (tokens, secrets, session file upload) | `src/runtime/rig-admin.ts` — `rigAdminFetch`, `rigAdminJson`, `listRigTokens`, `mintRigToken`, `deleteRigToken`, `setRigTokenSecret` | Review |
 | The relay's environment-bound side effects | `relay/env-deps.ts` — the defaults behind `RelayDeps` fields that `createRelayHandler` wires from this module | Review |
-| The relay's reader contracts (merge-request read, pipelines, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
+| Whether a failed CI run is a real CI failure | `src/forge/ci-failure.ts` — `judgeFailedRun`, `judgeRunFromForge`, `CiFailureJudgement` | Review |
+| The relay's reader contracts (merge-request read, pipelines, run jobs, label writes, label events, project path, previous note, lane issue reads) | `src/relay/types.ts` — `ReadMrFn`, `ReadMrPipelinesFn`, `ReadRunJobsFn`, `WriteMrLabelsFn`, `ReadMrLabelEventsFn`, `ReadProjectPathFn`, `FetchPreviousNoteFn`, `OpenIssueLaneFn`, `CloseIssueLaneFn`, `MarkColdStartHintFn` | Review |
 | Console origin, cookies, HTML escaping and console-headed replies | `relay/console/http.ts` — `requestOrigin`, `originAllowed`, `readCookie`, `cookie`, `escapeHtml`, `sendJson`, `sendHtml` | Review |
 | Relay HTTP replies (JSON, plain text, HTML, empty 204) | `relay/reply.ts` — `sendBody`, `sendJson`, `sendText`, `sendHtml`, `ackOnce` | Review |
 | Tool names, descriptions, enums | `src/tools/metadata.ts` | Review |
@@ -198,10 +200,11 @@ unless the caller names its own, and reads an already-resolved credential: `gitl
 one rule, and the two admin overrides (`KIT_ADMIN_TOKEN`, `GITLAB_CLEANUP_TOKEN`) are resolved by
 the helper that owns them. A review should no longer accept a helper that spells `PRIVATE-TOKEN`, a
 `GITLAB_TOKEN ||` chain, `AbortSignal.timeout`, or its own `page=` walk reading `x-next-page`; a new
-one that does fails `scripts/request-shape.test.ts`, which reads every helper's source and exempts
-only the registry probe in `assert-publish-freshness.ts`, whose 15-second budget is not a GitLab
-request. `scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config
-keeps its own header.
+one that does fails `scripts/request-shape.test.ts`, which reads every helper's source. The only
+`AbortSignal.timeout` the publish helpers reach is the registry tag-card probe's 15 seconds, which
+sends no GitLab request and lives in `src/ci/registry.ts`, outside the `scripts/` scan.
+`scripts/wait-relay-ready.sh` is shell and cannot import TypeScript, so its `curl` config keeps its
+own header.
 
 `src/gitlab/env.ts` holds two rules, and the endpoint rule has two named modes. In `pipeline` mode
 `CI_API_V4_URL` wins and `GITLAB_HOST` is the fallback, because that is the instance which
