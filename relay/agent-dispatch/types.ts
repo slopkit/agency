@@ -10,8 +10,11 @@ import type {
   CloseIssueLaneFn,
   FetchPreviousNoteFn,
   LabelWakeGate,
+  ListChangeFilesFn,
+  ListDraftTasksFn,
   MarkColdStartHintFn,
   OpenIssueLaneFn,
+  ReadFileAtRefFn,
   ReadMrFn,
   ReadMrPipelinesFn,
   ReadRunJobsFn,
@@ -82,6 +85,18 @@ export type ReopenDispatchSlice = {
   markColdStart: MarkColdStartHintFn;
 };
 
+/**
+ * The dependency scan's injected readers. They stay optional: a slice with no
+ * readers performs no scan and no extra read, and the server wiring supplies
+ * them from the project's forge client.
+ */
+export type DependencyScanSlice = {
+  readMr?: ReadMrFn;
+  listDraftTasks?: ListDraftTasksFn;
+  listChangeFiles?: ListChangeFilesFn;
+  readFileAtRef?: ReadFileAtRefFn;
+};
+
 /** The close event's slice: the runtime check and the wipe closure. */
 export type CloseDispatchSlice = {
   projectId: string;
@@ -93,11 +108,11 @@ export type CloseDispatchSlice = {
  * above the runtime guard, the split and wipe wakes and the handler's
  * environment.
  */
-export type MergeDispatchSlice = {
+export type MergeDispatchSlice = DependencyScanSlice & {
   projectId: string;
+  projectPath?: string;
   apiToken: string;
   dispatchDeps: DispatchDeps | null;
-  readMr?: ReadMrFn;
   writeMrLabels?: WriteMrLabelsFn;
   closeIssueLane?: CloseIssueLaneFn;
   /** The handler's environment: trigger-ref fallback. */

@@ -101,6 +101,17 @@ export type PreflightInput = {
    * is instead of claiming a human changed something.
    */
   redrive?: RedrivePreflight;
+  /**
+   * A dependency wake: a listed blocker merged, or closed without merging.
+   *
+   * A latch unlock beside a human write, the operator's mention, a pipeline
+   * result and the nightly re-drive: the waiting planner already
+   * posted its waiting comment on the dependent task and the blocker's merge or
+   * close writes nothing there, so the latch would swallow the wake it is for.
+   * It carries which event sent it, because a close is not an unblock and must
+   * not be worded as one.
+   */
+  dependencyWake?: DependencyWake;
   now?: Date;
 };
 
@@ -109,6 +120,12 @@ export type RedrivePreflight = {
   statusLabel: string;
   /** Null when the label history could not be read this run. */
   clockAt: string | null;
+};
+
+/** A dependency wake's trigger: a blocker merge, or a close without merging. */
+export type DependencyWake = {
+  kind: "merged" | "closed";
+  blockerIid: number;
 };
 
 export type PreflightDecision =
@@ -274,7 +291,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
     );
     if (
       !humanLabel && !humanNote && !handoff && !input.requestedByOperator &&
-      !input.redrive && !input.pipelineResult
+      !input.redrive && !input.pipelineResult && !input.dependencyWake
     ) {
       return {
         skip: true,
@@ -300,6 +317,7 @@ export function decidePreflight(input: PreflightInput): PreflightDecision {
       requestedByOperator: input.requestedByOperator,
       pipelineResult: input.pipelineResult,
       ...(input.redrive ? { redrive: input.redrive } : {}),
+      ...(input.dependencyWake ? { dependencyWake: input.dependencyWake } : {}),
     }),
   };
 }
@@ -319,6 +337,8 @@ export function buildAgentMessage(args: {
   pipelineResult?: boolean;
   /** The nightly re-drive asked for this run; the re-run line must say so. */
   redrive?: RedrivePreflight;
+  /** A dependency wake carried this run; the re-run line must say which. */
+  dependencyWake?: DependencyWake;
 }): string {
   const lines: string[] = [args.baseMessage.trim(), "", "## MR context"];
   lines.push(`- Role: ${args.role}`);
@@ -405,12 +425,18 @@ function rerunReason(args: {
   requestedByOperator?: boolean;
   pipelineResult?: boolean;
   redrive?: RedrivePreflight;
+  dependencyWake?: DependencyWake;
 }): string {
   if (args.requestedByOperator) {
     return "The operator asked for this run by mentioning " +
       `@${agentUsernameForRole(args.role)} on this MR`;
   }
   if (args.pipelineResult) return "A pipeline result arrived since then";
+  if (args.dependencyWake) {
+    return args.dependencyWake.kind === "merged"
+      ? `Listed blocker !${args.dependencyWake.blockerIid} merged and the task is unblocked`
+      : `Listed blocker !${args.dependencyWake.blockerIid} closed without merging, so the task's order may need re-evaluating`;
+  }
   if (args.redrive) {
     const wait = args.redrive.clockAt
       ? `\`${args.redrive.statusLabel}\` has been set since ${args.redrive.clockAt}`

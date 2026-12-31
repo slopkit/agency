@@ -1206,6 +1206,10 @@ async function dispatchWork(
       ? "pipeline_result"
       : work.redrive
       ? "nightly_redrive"
+      : work.dependencyWake
+      ? (work.dependencyWake.kind === "closed"
+        ? "dependency_closed"
+        : "dependency_merged")
       : work.requestedByOperator
       ? "operator_mention"
       : "none";

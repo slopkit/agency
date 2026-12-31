@@ -11,9 +11,12 @@ import type { TriggerVars } from "../src/relay/gitlab-payload.ts";
 import type {
   CloseIssueLaneFn,
   FetchPreviousNoteFn,
+  ListChangeFilesFn,
+  ListDraftTasksFn,
   MarkColdStartHintFn,
   OpenIssueLaneFn,
   PreviousNote,
+  ReadFileAtRefFn,
   ReadMrFn,
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
@@ -68,9 +71,12 @@ import {
 import {
   ciCapNotified,
   defaultEnsureWebhook,
+  defaultListChangeFiles,
+  defaultListDraftTasks,
   defaultPostRelayNote,
   defaultPreflight,
   defaultPromptOperator,
+  defaultReadFileAtRef,
   defaultReadMr,
   defaultReadMrLabelEvents,
   defaultReadMrPipelines,
@@ -231,6 +237,14 @@ export type RelayDeps = {
    */
   closeIssueLane?: CloseIssueLaneFn;
   readMr?: ReadMrFn;
+  /**
+   * The dependency scan's readers. Tests inject them on a merge or close case;
+   * the production entries (the router and connection handlers) wire the
+   * forge-backed defaults beside the other reader defaults.
+   */
+  listDraftTasks?: ListDraftTasksFn;
+  listChangeFiles?: ListChangeFilesFn;
+  readFileAtRef?: ReadFileAtRefFn;
   /**
    * `group/project` for one project id, for the re-drive's session context.
    * Tests inject it so no handler test reaches GitLab.
@@ -452,12 +466,37 @@ const LABEL_WAKE_WINDOW_MS = 60 * 1000;
  */
 function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDeps {
   return {
-    readMr: (opts) => defaultReadMr({ ...opts, env }),
     readProjectPath: (opts) => defaultReadProjectPath({ ...opts, env }),
     writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
     readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
     readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
     readRunJobs: (opts) => defaultReadRunJobs({ ...opts, env }),
+    ...withDependencyScanReaders(deps, env),
+  };
+}
+
+/**
+ * The dependency scan's live readers, bound to one handler's env.
+ *
+ * `readMr` rides along because the merge gate reads the other blockers'
+ * states. Wired at the production entries (the env tenant through
+ * `createRelayRouter` and stored connections through `withConnectionReaders`)
+ * rather than inside `createRelayHandler`: a handler built with stub deps must
+ * never reach the network for a scan it did not wire, which is what the
+ * existing webhook close cases pin.
+ */
+function withDependencyScanReaders(
+  deps: RelayDeps,
+  env: NodeJS.ProcessEnv,
+): RelayDeps {
+  return {
+    readMr: deps.readMr ?? ((opts) => defaultReadMr({ ...opts, env })),
+    listDraftTasks: deps.listDraftTasks ??
+      ((opts) => defaultListDraftTasks({ ...opts, env })),
+    listChangeFiles: deps.listChangeFiles ??
+      ((opts) => defaultListChangeFiles({ ...opts, env })),
+    readFileAtRef: deps.readFileAtRef ??
+      ((opts) => defaultReadFileAtRef({ ...opts, env })),
     ...deps,
   };
 }
@@ -760,6 +799,13 @@ export function createRelayHandler(
         isOperatorActor,
         markColdStart,
         ...(deps.readMr ? { readMr: deps.readMr } : {}),
+        ...(deps.listDraftTasks
+          ? { listDraftTasks: deps.listDraftTasks }
+          : {}),
+        ...(deps.listChangeFiles
+          ? { listChangeFiles: deps.listChangeFiles }
+          : {}),
+        ...(deps.readFileAtRef ? { readFileAtRef: deps.readFileAtRef } : {}),
         ...(deps.writeMrLabels ? { writeMrLabels: deps.writeMrLabels } : {}),
         ...(deps.readMrPipelines
           ? { readMrPipelines: deps.readMrPipelines }
@@ -857,7 +903,7 @@ export function createRelayRouter(
     consoleSession?: (req: IncomingMessage) => Promise<ConsoleSession | null>;
   } = {},
 ): RelayHandler {
-  const main = createRelayHandler(env, deps);
+  const main = createRelayHandler(env, withDependencyScanReaders(deps, env));
   const hosted = isHosted(env);
   const store = opts.store !== undefined
     ? opts.store

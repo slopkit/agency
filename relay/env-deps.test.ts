@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultPromptOperator, defaultSyncPushFromRef, makeTrigger, resolveClient } from "./env-deps.ts";
+import {
+  defaultListChangeFiles,
+  defaultListDraftTasks,
+  defaultPromptOperator,
+  defaultReadFileAtRef,
+  defaultSyncPushFromRef,
+  makeTrigger,
+  resolveClient,
+} from "./env-deps.ts";
 import type { RelayEvent } from "./observability.ts";
 
 const PLAN = [
@@ -378,5 +386,108 @@ describe("defaultPromptOperator", () => {
     const client = { getByName: async () => null };
     expect(await defaultPromptOperator({ session: "agency-operator-x", prompt: "p" }, {}, { client: client as never, refreshControlToken })).toBe(false);
     expect(refreshControlToken).not.toHaveBeenCalled();
+  });
+});
+
+describe("dependency scan readers", () => {
+  const env: NodeJS.ProcessEnv = {
+    GITLAB_HOST: "gitlab.example",
+    GITLAB_TOKEN: "t",
+  };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("lists open kit::task merge requests carrying status::draft", async () => {
+    vi.stubGlobal("fetch", (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/merge_requests?") && url.includes("labels=kit%3A%3Atask")) {
+        return Promise.resolve(json([
+          {
+            iid: 21,
+            id: 9021,
+            title: "Waiting task",
+            state: "opened",
+            web_url: "https://gitlab.example/g/p/-/merge_requests/21",
+            labels: ["kit::task", "status::draft"],
+            draft: true,
+            source_branch: "plan/waiting",
+            target_branch: "main",
+            sha: "abc123",
+          },
+          {
+            iid: 22,
+            id: 9022,
+            title: "Ready task",
+            state: "opened",
+            labels: ["kit::task", "status::ready"],
+            draft: true,
+            source_branch: "plan/ready",
+            target_branch: "main",
+          },
+        ]));
+      }
+      return Promise.resolve(new Response("unexpected", { status: 404 }));
+    });
+    expect(await defaultListDraftTasks({
+      projectId: "42",
+      token: "t",
+      env,
+    })).toEqual([{
+      iid: 21,
+      id: 9021,
+      title: "Waiting task",
+      url: "https://gitlab.example/g/p/-/merge_requests/21",
+      labels: ["kit::task", "status::draft"],
+      headSha: "abc123",
+      sourceBranch: "plan/waiting",
+    }]);
+  });
+
+  it("lists changed paths and drops deleted files", async () => {
+    vi.stubGlobal("fetch", (input: string | URL) => {
+      const url = String(input);
+      if (url.includes("/merge_requests/21/diffs")) {
+        return Promise.resolve(json([
+          { old_path: "a", new_path: "a", diff: "" },
+          { old_path: "b", new_path: "b", diff: "", deleted_file: true },
+          { old_path: "old", new_path: "new", diff: "", renamed_file: true },
+        ]));
+      }
+      return Promise.resolve(new Response("unexpected", { status: 404 }));
+    });
+    expect(await defaultListChangeFiles({
+      projectId: "42",
+      mrIid: 21,
+      token: "t",
+      env,
+    })).toEqual(["a", "new"]);
+  });
+
+  it("reads a file's text at a ref", async () => {
+    vi.stubGlobal("fetch", (input: string | URL) => {
+      const url = String(input);
+      if (
+        url.includes(
+          "/repository/files/.slopkit%2Fplans%2Ftasks%2Ftask-21%2Fplan.md",
+        ) && url.includes("ref=abc123")
+      ) {
+        return Promise.resolve(json({
+          content: Buffer.from("---\nblocked_by: 12\n---\n").toString("base64"),
+          encoding: "base64",
+        }));
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+    const text = await defaultReadFileAtRef({
+      projectId: "42",
+      path: ".slopkit/plans/tasks/task-21/plan.md",
+      ref: "abc123",
+      token: "t",
+      env,
+    });
+    expect(text).toContain("blocked_by: 12");
   });
 });

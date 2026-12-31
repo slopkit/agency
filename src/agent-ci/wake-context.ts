@@ -11,6 +11,7 @@ import type { MrContextPatience } from "../gitlab/mr-context.ts";
 import type { Forge } from "../forge/types.ts";
 import {
   decidePreflight,
+  type DependencyWake,
   type PreflightDecision,
   type PreflightIdentities,
   type RedrivePreflight,
@@ -46,6 +47,8 @@ export async function gatherPreflight(args: {
   pipelineResult?: boolean;
   /** The nightly re-drive asked for this run; see `PreflightInput`. */
   redrive?: RedrivePreflight;
+  /** A dependency wake carried this run; see `PreflightInput`. */
+  dependencyWake?: DependencyWake;
   /** Whose notes and labels are whose; SlopKit's rules when absent. */
   identities?: PreflightIdentities;
 }): Promise<PreflightDecision> {
@@ -62,6 +65,7 @@ export async function gatherPreflight(args: {
     requestedByOperator: args.requestedByOperator,
     pipelineResult: args.pipelineResult,
     ...(args.redrive ? { redrive: args.redrive } : {}),
+    ...(args.dependencyWake ? { dependencyWake: args.dependencyWake } : {}),
     ...(args.identities ? { identities: args.identities } : {}),
   });
 }

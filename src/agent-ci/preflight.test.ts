@@ -476,6 +476,73 @@ describe("decidePreflight", () => {
     }
   });
 
+  it("outranks the latch for a dependency wake and describes the dependent task", () => {
+    const waiting = {
+      id: 71,
+      body: "Waiting on blockers !12 and !99.",
+      createdAt: "2026-01-02T10:00:00Z",
+      author: "bot-planner",
+    };
+    const input = {
+      role: "planner",
+      mr: {
+        title: "The dependent task",
+        webUrl: "https://gitlab.example/group/project/-/merge_requests/21",
+        labels: ["kit::task", "status::draft"],
+        description: "A waiting task",
+      },
+      notes: [waiting],
+      commits: [{
+        shortId: "abc123",
+        title: "plan: the dependent task",
+        authorName: "Richard",
+        authoredDate: "2026-01-02T09:00:00Z",
+      }],
+      baseMessage: "Blocker !12 closed without merging.",
+      labelEvents: [],
+    };
+
+    const skipped = decidePreflight(input);
+    expect(skipped.skip).toBe(true);
+
+    const closed = decidePreflight({
+      ...input,
+      dependencyWake: { kind: "closed", blockerIid: 12 },
+    });
+    expect(closed.skip).toBe(false);
+    if (!closed.skip) {
+      expect(closed.message).toContain(
+        "Listed blocker !12 closed without merging, so the task's order may need re-evaluating",
+      );
+      expect(closed.message).not.toContain("unblocked");
+      expect(closed.message).not.toContain(
+        "A human changed status/kit labels or commented since then",
+      );
+      // The prompt describes the dependent task, not the closed blocker.
+      expect(closed.message).toContain("The dependent task");
+      expect(closed.message).toContain(
+        "https://gitlab.example/group/project/-/merge_requests/21",
+      );
+      expect(closed.message).toContain("kit::task, status::draft");
+      expect(closed.message).toContain("Waiting on blockers !12 and !99.");
+      expect(closed.message).toContain("plan: the dependent task");
+    }
+
+    const merged = decidePreflight({
+      ...input,
+      dependencyWake: { kind: "merged", blockerIid: 12 },
+    });
+    expect(merged.skip).toBe(false);
+    if (!merged.skip) {
+      expect(merged.message).toContain(
+        "Listed blocker !12 merged and the task is unblocked",
+      );
+      expect(merged.message).not.toContain(
+        "A human changed status/kit labels or commented since then",
+      );
+    }
+  });
+
   /**
    * The `!239` shape: the documenter posted "merging once the pipeline is
    * green", no human touched the MR afterwards, and the pipeline then failed.

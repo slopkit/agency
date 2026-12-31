@@ -23,6 +23,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A task whose plan header lists an unmerged blocker stays at draft. The header key `blocked_by` takes a flat comma list of merge request numbers on one line (`blocked_by: 442,443`); when any listed blocker is open, closed without merging or unreadable, or the list or task plan cannot be read, an agent's move from `status::draft` to `status::ready` keeps the task at draft and posts one comment naming each unmerged blocker and its state. No person is asked, a retry with the same blockers and states posts no second comment, and a person's console approval skips the check.
 
+- A task waiting at `status::draft` for its blockers wakes its planner when the last of them merges. On a merge the relay scans the project's open draft task merge requests, reads each plan's `blocked_by` header from the merge request's own files and head, and wakes the planner of a task whose listed blockers have all merged, with a message naming the merged blocker. A remaining blocker that is open, closed without merging or unreadable leaves the task waiting, and a failed scan is logged without failing the merge.
+
 ### Fixed
 
 - A failed pipeline whose jobs all passed is no longer treated as a CI failure. A reviewer or tester verdict posted as a commit status turns a green merge request pipeline `failed`; the relay no longer wakes an agent to fix it nor counts it toward the three-failure escalation, `mr_merge` accepts it, and the nightly `default-branch` report skips it when naming `last-red`. A pipeline with a failed job, or whose job list cannot be read, keeps its failed reading.
