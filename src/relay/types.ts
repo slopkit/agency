@@ -105,6 +105,16 @@ export type ReadMrPipelinesFn = (opts: {
   token: string;
 }) => Promise<Array<{ id?: number; status: string }>>;
 
+/**
+ * One CI run's jobs, as the wiring's `readRunJobs` provides them: the job
+ * statuses, or null when the forge cannot list a run's jobs or the read failed.
+ */
+export type ReadRunJobsFn = (opts: {
+  projectId: string;
+  runId: number;
+  token: string;
+}) => Promise<Array<{ status: string }> | null>;
+
 /** One label write, as the wiring's `writeMrLabels` provides it. */
 export type WriteMrLabelsFn = (opts: {
   projectId: string;

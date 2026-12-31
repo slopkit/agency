@@ -43,7 +43,12 @@
 import type { FetchImpl } from "../src/util/fetch.ts";
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
-import { gitlabFetch, type GitLabApiCall } from "../src/gitlab/http.ts";
+import { judgeFailedRun } from "../src/forge/ci-failure.ts";
+import {
+  gitlabFetch,
+  gitlabPages,
+  type GitLabApiCall,
+} from "../src/gitlab/http.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 import {
   DEFAULT_HOST,
@@ -395,22 +400,94 @@ function failingJob(jobs: Job[]): Job | undefined {
   return jobs.find((job) => job.status === "failed");
 }
 
+type JobsRead =
+  | { ok: true; jobs: Job[] }
+  | { ok: false; reason: string };
+
+/**
+ * Every job of one pipeline, each at its newest attempt, or why it could not
+ * be read. A failed later page fails the whole read rather than looking like a
+ * shorter job list.
+ */
+async function readPipelineJobs(
+  api: GitLabApiCall,
+  project: string,
+  pipelineId: number,
+): Promise<JobsRead> {
+  try {
+    const { items } = await gitlabPages<Job>({
+      ...api,
+      path: `/projects/${encodeURIComponent(project)}` +
+        `/pipelines/${pipelineId}/jobs?per_page=100`,
+      pageSize: 100,
+      error: `list jobs of pipeline ${pipelineId}`,
+    });
+    return { ok: true, jobs: items };
+  } catch (error) {
+    return { ok: false, reason: errorMessage(error) };
+  }
+}
+
+/**
+ * The newest failed push pipeline whose jobs hold a failed job. A failed
+ * pipeline with every job `success` or `skipped` (or no jobs) is a verdict
+ * check on an otherwise green run and is skipped. An unreadable job list — or
+ * one this cannot settle — stops the walk and keeps today's `unknown` line for
+ * that pipeline.
+ */
+async function newestLastRed(
+  api: GitLabApiCall,
+  project: string,
+  reds: Pipeline[],
+  environment: string,
+  now: Date,
+  log: (...args: unknown[]) => void,
+): Promise<LastRed | null> {
+  for (const pipeline of reds) {
+    const age = pipelineAge(pipeline, now);
+    const jobsRead = await readPipelineJobs(api, project, pipeline.id);
+    if (!jobsRead.ok) {
+      log(`last-red: no job to name (${jobsRead.reason})`);
+      return {
+        pipeline: pipeline.id,
+        job: "unknown",
+        age,
+        unreadable: jobsRead.reason,
+      };
+    }
+    const judgement = judgeFailedRun(jobsRead.jobs);
+    if (judgement === "not_ci_failed") continue;
+    if (judgement === "unknown") {
+      const reason = "no failed job in the pipeline";
+      log(`last-red: no job to name (${reason})`);
+      return { pipeline: pipeline.id, job: "unknown", age, unreadable: reason };
+    }
+    return await lastRed(
+      api,
+      project,
+      pipeline,
+      jobsRead.jobs,
+      environment,
+      now,
+      log,
+    );
+  }
+  return null;
+}
+
 async function lastRed(
   api: GitLabApiCall,
   project: string,
   pipeline: Pipeline,
+  jobs: Job[],
   environment: string,
   now: Date,
   log: (...args: unknown[]) => void,
 ): Promise<LastRed> {
   const age = pipelineAge(pipeline, now);
-  const jobsRead = await getJson<Job[]>(
-    api,
-    `/projects/${encodeURIComponent(project)}/pipelines/${pipeline.id}/jobs?per_page=100`,
-  );
-  const job = jobsRead.ok ? failingJob(jobsRead.value) : undefined;
+  const job = failingJob(jobs);
   if (!job) {
-    const reason = jobsRead.ok ? "no failed job in the pipeline" : jobsRead.message;
+    const reason = "no failed job in the pipeline";
     log(`last-red: no job to name (${reason})`);
     return { pipeline: pipeline.id, job: "unknown", age, unreadable: reason };
   }
@@ -506,18 +583,22 @@ export async function main({
   }
   const latest = newestPush(pipelines.value);
 
-  const reds = await getJson<Pipeline[]>(
-    api,
-    `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
-      `&source=${CODE_SOURCE}&status=failed&per_page=5`,
-  );
-  if (!reds.ok) {
+  let reds: Pipeline[];
+  try {
+    const read = await gitlabPages<Pipeline>({
+      ...api,
+      path: `${projectPath}/pipelines?ref=${encodeURIComponent(branch)}` +
+        `&source=${CODE_SOURCE}&status=failed`,
+      pageSize: 100,
+      error: `list reds on ${branch}`,
+    });
+    reds = read.items;
+  } catch (error) {
     logError(
-      `report-default-branch: could not read reds on ${branch}: ${reds.message}`,
+      `report-default-branch: could not read reds on ${branch}: ${errorMessage(error)}`,
     );
     return 1;
   }
-  const red = newestPush(reds.value);
 
   const inventory = await readFleetInventory({
     host: env.RIG_IMAGE_HOST?.trim() || DEFAULT_HOST,
@@ -528,16 +609,14 @@ export async function main({
     head: latest
       ? { pipeline: latest.id, status: latest.status, sha: latest.sha }
       : null,
-    lastRed: red
-      ? await lastRed(
-        api,
-        project,
-        red,
-        environment,
-        now,
-        log,
-      )
-      : null,
+    lastRed: await newestLastRed(
+      api,
+      project,
+      reds.filter((pipeline) => pipeline.source === CODE_SOURCE),
+      environment,
+      now,
+      log,
+    ),
     fleet: fleetToken(summarizeFleet(inventory)),
   }));
   return 0;

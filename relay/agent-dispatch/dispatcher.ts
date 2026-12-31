@@ -45,6 +45,7 @@ export async function dispatchAgentEvent(
       dispatchDeps: input.dispatchDeps,
       readMr: input.readMr,
       readMrPipelines: input.readMrPipelines,
+      readRunJobs: input.readRunJobs,
       ciCapNotified: input.ciCapNotified,
       run,
     });

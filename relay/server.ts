@@ -20,6 +20,7 @@ import type {
   ReadMrFn,
   ReadMrLabelEventsFn,
   ReadMrPipelinesFn,
+  ReadRunJobsFn,
   ReadProjectPathFn,
   WriteMrLabelsFn,
 } from "../src/relay/types.ts";
@@ -80,6 +81,7 @@ import {
   defaultReadMrLabelEvents,
   defaultReadMrPipelines,
   defaultReadProjectPath,
+  defaultReadRunJobs,
   defaultReadSubscriptions,
   defaultRecordSession,
   defaultSyncPushFromRef,
@@ -270,6 +272,11 @@ export type RelayDeps = {
    * no pipeline fact rather than with a guess.
    */
   readMrPipelines?: ReadMrPipelinesFn;
+  /**
+   * One CI run's job statuses, for judging a failed run from its jobs. Tests
+   * inject it so no handler test reaches GitLab.
+   */
+  readRunJobs?: ReadRunJobsFn;
   /**
    * Prompt the operator's conversation session. Resolves `false` when the
    * session does not exist, so the relay only logs the skip.
@@ -463,6 +470,7 @@ function withConnectionReaders(deps: RelayDeps, env: NodeJS.ProcessEnv): RelayDe
     writeMrLabels: (opts) => defaultWriteMrLabels({ ...opts, env }),
     readMrLabelEvents: (opts) => defaultReadMrLabelEvents({ ...opts, env }),
     readMrPipelines: (opts) => defaultReadMrPipelines({ ...opts, env }),
+    readRunJobs: (opts) => defaultReadRunJobs({ ...opts, env }),
     ...withDependencyScanReaders(deps, env),
   };
 }
@@ -802,6 +810,7 @@ export function createRelayHandler(
         ...(deps.readMrPipelines
           ? { readMrPipelines: deps.readMrPipelines }
           : {}),
+        ...(deps.readRunJobs ? { readRunJobs: deps.readRunJobs } : {}),
         env,
         subscriptionLine,
         defaultBranch,

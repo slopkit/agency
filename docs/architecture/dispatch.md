@@ -75,7 +75,10 @@ last human answer or `status::blocked`, counted from the MR's label history. `RO
 `mr_ask_human` with what keeps looping and stops; the answer opens a fresh budget.
 
 A red pipeline wakes the kind's merge owner, and three consecutive failures switch to one "ask a
-human" wake.
+human" wake. A pipeline is CI-failed only when one of its jobs failed: a `failed` pipeline with every
+job `success` or `skipped` (a reviewer or tester verdict check on a green run) wakes nobody and ends
+the failure count the way a success does, while a job list that cannot be read keeps the failed
+reading.
 
 ## Restarting a failed job
 
