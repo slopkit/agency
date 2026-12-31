@@ -3,13 +3,13 @@
     "ask": {
       "locked": {
         "dir": "rig/layers/ask",
-        "lastModified": 1798665818,
-        "narHash": "sha256-9uI7thDRVlyWjokQdJd18g44K/+ikIBHGCWhTiDs+VY=",
-        "rev": "88cb367ad721c4a70563e0d4417521b79aea96c8",
-        "revCount": 42,
+        "lastModified": 1798680521,
+        "narHash": "sha256-hOT4JTJkvq7TKH5375hd0LREUU8jFHml1xdSFzw8dSw=",
+        "ref": "main",
+        "rev": "2007c1c72f7c6ffd18fdc2fdaca3b0b8c5a61c04",
+        "revCount": 47,
         "type": "git",
-        "url": "https://gitlab.techtailors.net/slopkit/smartass",
-        "allRefs": true
+        "url": "https://gitlab.techtailors.net/slopkit/smartass"
       },
       "original": {
         "dir": "rig/layers/ask",
@@ -52,13 +52,13 @@
     "hunt": {
       "locked": {
         "dir": "rig/layers/hunt",
-        "lastModified": 1798664652,
-        "narHash": "sha256-ABs1fPVbSXoElU5XWjXT6uSohPuLwzxP0Ylnnt9NiE0=",
-        "rev": "aebebc5fef84b3c11bbe42ae1abda7165ab743b2",
-        "revCount": 137,
+        "lastModified": 1798682610,
+        "narHash": "sha256-3g9eabtUe64u6S1OW3aq5NJ65I374ZM8e2le6CEbPpU=",
+        "ref": "main",
+        "rev": "2e57c849a04d98771f9f3606dffb2c8e052c487a",
+        "revCount": 146,
         "type": "git",
-        "url": "https://gitlab.techtailors.net/slopkit/hunt",
-        "allRefs": true
+        "url": "https://gitlab.techtailors.net/slopkit/hunt"
       },
       "original": {
         "dir": "rig/layers/hunt",
@@ -72,11 +72,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798505371,
-        "narHash": "sha256-8NbVDDjJXkCUPsRuQR2Z6+ZE7Gs6dmSYZO0Ny5cytBo=",
+        "lastModified": 1798683998,
+        "narHash": "sha256-9dSNlovROEcS4gDhW+ns7pmxdPNHDiPexRh3vNBvVdY=",
         "ref": "main",
-        "rev": "0e0bb8dfe57bd2fd7586c7733b81da73649b935a",
-        "revCount": 2250,
+        "rev": "a497d2bcaad07398a0a366a55c668c31e094665f",
+        "revCount": 2404,
         "type": "git",
         "url": "https://gitlab.techtailors.net/slopkit/rig"
       },
@@ -110,13 +110,13 @@
     "memory": {
       "locked": {
         "dir": "rig/layers/memory",
-        "lastModified": 1798666047,
-        "narHash": "sha256-yJ1Dr9oHwXUsdtBP6HCTZ10WPXpFbdyZxCME1m+hSpg=",
-        "rev": "623961c071a7399821a36e97ca7e1af9ec041ee0",
-        "revCount": 107,
+        "lastModified": 1798681628,
+        "narHash": "sha256-5CyTFDG+tQImC37yPG73rY9QH1IeHYGQh93YgYkLo/k=",
+        "ref": "main",
+        "rev": "9403ca0711e6eed1c92f72bdddafa639ca7be495",
+        "revCount": 123,
         "type": "git",
-        "url": "https://gitlab.techtailors.net/slopkit/mem",
-        "allRefs": true
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
       },
       "original": {
         "dir": "rig/layers/memory",
@@ -128,13 +128,13 @@
     "memory-services": {
       "locked": {
         "dir": "rig/layers/memory-services",
-        "lastModified": 1798666047,
-        "narHash": "sha256-yJ1Dr9oHwXUsdtBP6HCTZ10WPXpFbdyZxCME1m+hSpg=",
-        "rev": "623961c071a7399821a36e97ca7e1af9ec041ee0",
-        "revCount": 107,
+        "lastModified": 1798681628,
+        "narHash": "sha256-5CyTFDG+tQImC37yPG73rY9QH1IeHYGQh93YgYkLo/k=",
+        "ref": "main",
+        "rev": "9403ca0711e6eed1c92f72bdddafa639ca7be495",
+        "revCount": 123,
         "type": "git",
-        "url": "https://gitlab.techtailors.net/slopkit/mem",
-        "allRefs": true
+        "url": "https://gitlab.techtailors.net/slopkit/mem"
       },
       "original": {
         "dir": "rig/layers/memory-services",
