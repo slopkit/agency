@@ -113,9 +113,7 @@ function relayLog(message: string): void {
  * in `recoverIfCreateFails` can both run for one wake (the create is accepted,
  * then times out, then the caller's own path also fails). The plan requires at
  * most one note per wake, so the first poster wins and the second stays silent.
- * Module-lifetime is the right scope: the key is unique per wake
- * (`projectId:mrIid:role:mode:reason`), so a later wake on the same MR is a
- * different key and still gets its note.
+ * `failureNoteKey` is unique per wake, so a later wake still gets its note.
  */
 const notedFailureKeys = new Set<string>();
 

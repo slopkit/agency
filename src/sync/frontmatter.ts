@@ -19,13 +19,18 @@ function parseScalar(raw: string): string | number | boolean {
   if (value === "true") return true;
   if (value === "false") return false;
   if (/^-?\d+$/.test(value)) return Number(value);
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
+  if (value.startsWith('"') && value.endsWith('"')) return unquote(value);
+  if (value.startsWith("'") && value.endsWith("'")) return value.slice(1, -1);
+  return value;
+}
+
+/** Undo `formatYamlValue`. A hand-written value may hold a lone backslash or quote. */
+function unquote(value: string): string {
+  try {
+    return JSON.parse(value) as string;
+  } catch {
     return value.slice(1, -1);
   }
-  return value;
 }
 
 /** Minimal YAML-ish frontmatter (flat keys only). */
@@ -87,7 +92,6 @@ export function addFrontmatterKey(
 export function removeFrontmatterKey(md: string, key: string): string {
   const { frontmatter } = parseFrontmatter(md);
   if ((frontmatter as Record<string, unknown>)[key] === undefined) return md;
-  if (!FRONTMATTER_RE.test(md)) return md;
   const lines = md.split("\n");
   const end = lines.findIndex(
     (candidate, index) => index > 0 && candidate.replace(/\r$/, "") === "---",

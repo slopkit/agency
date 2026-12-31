@@ -114,10 +114,6 @@ export function checkRequired(
     required += 1;
     // Shape already validated for every name that got here.
     const alternatives = name.split("|");
-    if (alternatives.length === 1) {
-      if (!env[name]) missing.push(name);
-      continue;
-    }
     // One of the group is enough; report the group as a single MISSING line.
     if (!alternatives.some((candidate) => env[candidate])) {
       missing.push(name);

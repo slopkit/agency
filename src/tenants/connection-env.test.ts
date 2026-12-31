@@ -3,7 +3,7 @@ import { operatorCreateEnv } from "../runtime/operator-env.ts";
 import { roleCreateEnv } from "../runtime/role-env.ts";
 import { connectionEnv, connectionHookUrl } from "./connection-env.ts";
 import { resetMemoryRepoCache } from "./memory-repo.ts";
-import { TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS } from "./tenant-runtime-token.ts";
+import { TENANT_TOKEN_RENEW_MS, TENANT_TOKEN_TTL_MS, tenantRuntimeTokens } from "./tenant-runtime-token.ts";
 import type { SecretStore } from "./secrets.ts";
 import type { ForgeConnection } from "./types.ts";
 
@@ -260,7 +260,6 @@ describe("connectionEnv", () => {
       });
       values["bao://tenant/acme/runtime/shared/manage#token"] = "bare-manage";
       const fetchFn = minting();
-      const { tenantRuntimeTokens } = await import("./tenant-runtime-token.ts");
       const got = await tenantRuntimeTokens({ tenantId: "acme", runtime: shared, secrets: store, fetchFn, now: () => now });
       expect(got).toMatchObject({ session: "session-1", manage: "manage-2" });
       const bodies = fetchFn.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));

@@ -50,18 +50,18 @@ describe("pickToken", () => {
   });
 });
 
-describe("ensurePat fails closed", () => {
-  const identity = {
-    role: "scaffolder",
-    username: "bot-scaffolder",
-    name: "Richard (scaffolder)",
-    email: "bot-scaffolder@slopkit.dev",
-    avatarPath: "",
-    avatar: "",
-    tokenVar: "KIT_TOKEN_SCAFFOLDER",
-    micah: {},
-  } as unknown as AgentIdentity;
+const identity = {
+  role: "scaffolder",
+  username: "bot-scaffolder",
+  name: "Richard (scaffolder)",
+  email: "bot-scaffolder@slopkit.dev",
+  avatarPath: "",
+  avatar: "",
+  tokenVar: "KIT_TOKEN_SCAFFOLDER",
+  micah: {},
+} as unknown as AgentIdentity;
 
+describe("ensurePat fails closed", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -136,6 +136,21 @@ describe("ensurePat fails closed", () => {
       "POST /groups/slopkit/variables",
     ]);
   });
+
+  it.each([
+    ["operator", true],
+    ["scaffolder", false],
+  ])("a refresh writes the %s token with protected=%s", async (role, expected) => {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", (async (_url: string, init?: RequestInit) => {
+      if (init?.method === "PUT") bodies.push(JSON.parse(String(init.body)));
+      return new Response(JSON.stringify({ value: "glpat-old" }), { status: 200 });
+    }) as unknown as typeof fetch);
+
+    await ensurePat(7, { ...identity, role } as AgentIdentity);
+
+    expect(bodies).toMatchObject([{ value: "glpat-old", protected: expected }]);
+  });
 });
 
 describe("ensureUser renames an existing legacy identity", () => {
@@ -143,17 +158,6 @@ describe("ensureUser renames an existing legacy identity", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
-
-  const identity = {
-    role: "scaffolder",
-    username: "bot-scaffolder",
-    name: "Richard (scaffolder)",
-    email: "bot-scaffolder@slopkit.dev",
-    avatarPath: "",
-    avatar: "",
-    tokenVar: "KIT_TOKEN_SCAFFOLDER",
-    micah: {},
-  } as unknown as AgentIdentity;
 
   it("renames kit-scaffolder in place instead of creating a second account", async () => {
     const calls: string[] = [];

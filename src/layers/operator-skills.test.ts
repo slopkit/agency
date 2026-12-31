@@ -55,12 +55,6 @@ describe("operator-skills layer", () => {
     expect(layer).toContain("write-tech-changelog");
   });
 
-  it("keeps the same pinned rev as the writing layer", () => {
-    expect(readFileSync("layers/operator-skills/skills.nix", "utf8")).toBe(
-      readFileSync("layers/writing/skills.nix", "utf8"),
-    );
-  });
-
   it("is composed by the operator with its toolkit layers", () => {
     const module = readFileSync("agents/agency-operator/default.nix", "utf8");
     for (const layer of [

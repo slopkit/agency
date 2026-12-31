@@ -38,17 +38,14 @@ export function wakeOrigin(work: { mode?: string }): string {
  * Excluded: the scaffolder's split / epic-split fan-out (its consumer is
  * another MR), the wipe (it deletes sessions and never prompts), and the
  * steward / operator mentions (they reply through their own session, and the MR
- * context reaches them by `-R`). The documenter is no longer excluded: it now
- * works on the MR in front of it and owes that MR a reply.
+ * context reaches them by `-R`).
  */
 export function wakeExpectsReply(work: {
   role: string;
   mode?: string;
 }): boolean {
   if (CONVERSATION_ROLES.has(work.role)) return false;
-  if (work.mode === "wipe" || work.mode === "split" || work.mode === "epic-split") {
-    return false;
-  }
+  if (work.mode === "wipe" || FAN_OUT_MODES.has(work.mode ?? "")) return false;
   return true;
 }
 

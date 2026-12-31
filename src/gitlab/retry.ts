@@ -78,7 +78,6 @@ export type RetryOptions = {
   maxDelayMs?: number;
   /** Stop retrying once this much wall time has passed. */
   maxElapsedMs?: number;
-  shouldRetry?: (error: unknown) => boolean;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   onRetry?: (error: unknown, attempt: number, delayMs: number) => void;
@@ -91,18 +90,15 @@ export async function withRetry<T>(
   const attempts = Math.max(1, options.attempts ?? 5);
   const baseDelayMs = options.baseDelayMs ?? 1_000;
   const maxDelayMs = options.maxDelayMs ?? 8_000;
-  const shouldRetry = options.shouldRetry ?? isTransientGitLabError;
   const sleep = options.sleep ?? defaultSleep;
   const now = options.now ?? Date.now;
   const start = now();
-  let lastError: unknown;
 
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+  for (let attempt = 1;; attempt += 1) {
     try {
       return await fn();
     } catch (error) {
-      lastError = error;
-      if (attempt >= attempts || !shouldRetry(error)) throw error;
+      if (attempt >= attempts || !isTransientGitLabError(error)) throw error;
       if (options.maxElapsedMs != null && now() - start >= options.maxElapsedMs) {
         throw error;
       }
@@ -111,6 +107,4 @@ export async function withRetry<T>(
       await sleep(delayMs);
     }
   }
-
-  throw lastError;
 }

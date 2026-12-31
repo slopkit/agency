@@ -1,5 +1,4 @@
 import { chmod, mkdir, readdir, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runProcess } from "../util/process.ts";
 import { sleep } from "../util/timeout.ts";
@@ -156,7 +155,7 @@ esac
  * token as an argv remote: it shows in `ps` for the life of the push.
  *
  * `-c credential.helper=` clears any inherited helper (a store could answer
- * with the wrong credential); `GIT_TERMINAL_PROMPT=0` turns a missing answer
+ * with the wrong credential, or save this one to disk); `GIT_TERMINAL_PROMPT=0` turns a missing answer
  * into a loud failure instead of a hang on a tty-less session.
  *
  * Exported for the test that drives the helper body directly.
@@ -197,9 +196,6 @@ export async function withAskpass(
   } finally {
     // A helper left on disk on a reused workdir recreates the leak.
     await rm(helper, { force: true });
-    // With an unknown helper chain, assume something may have persisted a
-    // credential. Removing it is cheap; leaving a PAT on disk is not.
-    await rm(join(homedir(), ".git-credentials"), { force: true });
     // A clone points this at the parent dir, which usually is not a repo, and
     // an empty `.git` there makes git treat it as one. Remove it only when the
     // helper was its sole entry: if a concurrent call has put something back,
@@ -319,15 +315,9 @@ export async function ensureMemoryRepo(opts: {
   return pending;
 }
 
-async function ensureMemoryRepoOnce(opts: {
-  cfg: MemoryGitlabConfig;
-  role: KitRole;
-  projectRoot?: string;
-  checkoutDir?: string;
-  fetchFn?: typeof fetch;
-  runGit?: RunGit;
-  seed?: boolean;
-}): Promise<MemoryRepo> {
+async function ensureMemoryRepoOnce(
+  opts: Parameters<typeof ensureMemoryRepo>[0],
+): Promise<MemoryRepo> {
   const runGit = opts.runGit ?? defaultRunGit;
   // On the layer backend the wiki is seeded and given its union merge rule by
   // slopkit/mem's migration; a project created here would have neither.

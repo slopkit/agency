@@ -102,31 +102,16 @@ export async function apiGet(
   return await accessGet(call(), path);
 }
 
-async function userIdFor(username: string): Promise<number | null> {
-  return await findUserId(call(), username);
-}
-
-async function groupMembers(): Promise<Map<number, number>> {
-  return await listGroupMembers(call(), GROUP);
-}
-
-async function projectLevel(
-  project: string,
-  userId: number,
-): Promise<number> {
-  return await projectAccessLevel(call(), project, userId);
-}
-
 async function actualFor(
   identity: AgentIdentity,
   members: Map<number, number>,
 ): Promise<ActualAccess> {
-  const userId = await userIdFor(identity.username);
+  const userId = await findUserId(call(), identity.username);
   if (!userId) return { group: 0, projects: {} };
   const group = members.get(userId) ?? 0;
   const projects: Record<string, number> = {};
   for (const project of Object.keys(accessForRole(identity.role).projects)) {
-    projects[project] = await projectLevel(project, userId);
+    projects[project] = await projectAccessLevel(call(), project, userId);
   }
   return { group, projects };
 }
@@ -152,7 +137,7 @@ async function main() {
   }
   console.log(`check-agent-access group=${GROUP} dry-run=false`);
 
-  const members = await groupMembers();
+  const members = await listGroupMembers(call(), GROUP);
   const rows: AccessRow[] = [];
   for (const identity of AGENT_IDENTITIES) {
     const actual = await actualFor(identity, members);

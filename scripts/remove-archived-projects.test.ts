@@ -20,8 +20,7 @@ const PROBE_OWNER: ProbeAnswer = {
 
 /**
  * `probe` answers the dry run's `GET /projects/:id` read probe. The fallback
- * covers two requests now (the probe and the DELETE), so each is routed on its
- * method rather than on "not the group, not the listing".
+ * covers the probe and the DELETE, so each is routed on its method.
  */
 function stubFetch(
   projects: unknown[],

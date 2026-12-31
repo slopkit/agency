@@ -38,13 +38,6 @@ describe("resolveMemoryPath", () => {
     ).toBe("roles/planner/notes/foo.md");
     expect(
       resolveMemoryPath({
-        scope: "role",
-        role: "planner",
-        path: "notes/foo.md",
-      }),
-    ).toBe("roles/planner/notes/foo.md");
-    expect(
-      resolveMemoryPath({
         scope: "shared",
         role: "developer",
         path: "shared/index.md",

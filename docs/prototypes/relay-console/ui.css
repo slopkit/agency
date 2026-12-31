@@ -126,8 +126,6 @@ textarea {
   white-space: nowrap;
 }
 
-/* ── app shell ─────────────────────────────────────────────────────────── */
-
 .app {
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
@@ -326,8 +324,6 @@ textarea {
   padding: 26px 24px 96px;
 }
 
-/* ── page head ─────────────────────────────────────────────────────────── */
-
 .eyebrow {
   display: flex;
   align-items: center;
@@ -375,8 +371,6 @@ h1.title {
   color: var(--text-2);
 }
 
-/* ── primitives ────────────────────────────────────────────────────────── */
-
 .mono {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
@@ -384,10 +378,6 @@ h1.title {
 }
 
 .dim {
-  color: var(--text-3);
-}
-
-.c-low {
   color: var(--text-3);
 }
 
@@ -473,8 +463,6 @@ h1.title {
   stroke-linejoin: round;
 }
 
-/* chips ---------------------------------------------------------------- */
-
 .chip {
   display: inline-flex;
   align-items: center;
@@ -550,8 +538,6 @@ h1.title {
   background: currentColor;
 }
 
-/* round pips ----------------------------------------------------------- */
-
 .rounds {
   display: inline-flex;
   align-items: center;
@@ -583,8 +569,6 @@ h1.title {
   font-size: 11px;
   color: var(--text-4);
 }
-
-/* avatars -------------------------------------------------------------- */
 
 .avatar {
   display: inline-grid;
@@ -618,8 +602,6 @@ h1.title {
   color: var(--text-2);
 }
 
-/* live pulse ----------------------------------------------------------- */
-
 .pulse {
   position: relative;
   width: 6px;
@@ -647,8 +629,6 @@ h1.title {
 @media (prefers-reduced-motion: reduce) {
   .pulse::after { animation: none; }
 }
-
-/* ── summary strip ─────────────────────────────────────────────────────── */
 
 .summary {
   display: grid;
@@ -688,8 +668,6 @@ h1.title {
 .stat[data-tone="blocked"] b { color: var(--blocked); }
 .stat[data-tone="live"] b { color: var(--lime); }
 
-/* progress bar --------------------------------------------------------- */
-
 .progress {
   display: flex;
   gap: 3px;
@@ -707,8 +685,6 @@ h1.title {
 .progress i.m { background: var(--text-3); }
 .progress i.a { background: var(--lime); }
 .progress i.b { background: var(--blocked); }
-
-/* ── segmented control ─────────────────────────────────────────────────── */
 
 .segmented {
   display: inline-flex;
@@ -759,8 +735,6 @@ h1.title {
 .section-head > .segmented:first-child {
   margin-left: 0;
 }
-
-/* ── tree ─────────────────────────────────────────────────────────────── */
 
 .tree {
   border: 1px solid var(--line-soft);
@@ -923,8 +897,6 @@ h1.title {
   white-space: nowrap;
 }
 
-/* lanes ---------------------------------------------------------------- */
-
 .lanes {
   display: grid;
   grid-template-columns: repeat(5, minmax(180px, 1fr));
@@ -994,8 +966,6 @@ h1.title {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
-
-/* ── cards (inbox) ────────────────────────────────────────────────────── */
 
 .stack {
   display: flex;
@@ -1110,8 +1080,6 @@ h1.title {
   gap: 6px;
 }
 
-/* ── notes / conversation ─────────────────────────────────────────────── */
-
 .thread {
   display: flex;
   flex-direction: column;
@@ -1176,15 +1144,6 @@ h1.title {
   color: var(--text);
 }
 
-.note-body ul {
-  margin: 6px 0;
-  padding-left: 18px;
-}
-
-.note-body li {
-  margin: 2px 0;
-}
-
 .system-note {
   display: flex;
   align-items: center;
@@ -1218,8 +1177,6 @@ h1.title {
 .note-reply summary:hover {
   color: var(--text);
 }
-
-/* ── composer ─────────────────────────────────────────────────────────── */
 
 .composer {
   position: relative;
@@ -1273,17 +1230,6 @@ h1.title {
   display: flex;
   gap: 7px;
 }
-
-.mention {
-  color: var(--lime);
-  background: var(--lime-wash);
-  border-radius: 4px;
-  padding: 0 3px;
-  font-family: var(--mono);
-  font-size: 0.9em;
-}
-
-/* ── diff ─────────────────────────────────────────────────────────────── */
 
 .filelist {
   border: 1px solid var(--line-soft);
@@ -1404,8 +1350,6 @@ h1.title {
   outline: 1px solid var(--line);
   outline-offset: -1px;
 }
-
-/* ── activity / rounds ────────────────────────────────────────────────── */
 
 .rounds-panel {
   border: 1px solid var(--line-soft);
@@ -1540,8 +1484,6 @@ h1.title {
   .agent-preview p::after { animation: none; }
 }
 
-/* ── aside ────────────────────────────────────────────────────────────── */
-
 .shell-2 {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 306px;
@@ -1614,13 +1556,9 @@ h1.title {
   text-underline-offset: 2px;
 }
 
-/* ── mobile tab bar ───────────────────────────────────────────────────── */
-
 .tabbar {
   display: none;
 }
-
-/* ── dialog ───────────────────────────────────────────────────────────── */
 
 .sheet {
   width: min(480px, calc(100vw - 32px));
@@ -1691,43 +1629,6 @@ h1.title {
   font-size: var(--fs-md);
 }
 
-.sheet-facts {
-  margin: 0 0 14px;
-  padding: 12px;
-  border: 1px solid var(--line-soft);
-  border-radius: var(--r-sm);
-  background: var(--bg);
-}
-
-.sheet-facts > div {
-  display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 10px;
-  padding: 4px 0;
-  font-size: var(--fs-sm);
-}
-
-.sheet-facts dt {
-  color: var(--text-4);
-  font-size: var(--fs-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding-top: 2px;
-}
-
-.sheet-facts dd {
-  margin: 0;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-
-.sheet-note {
-  margin: 0 0 16px;
-  font-size: var(--fs-xs);
-  color: var(--text-3);
-  line-height: 1.5;
-}
-
 .sheet-actions {
   display: flex;
   justify-content: flex-end;
@@ -1753,8 +1654,6 @@ h1.title {
   }
 }
 
-/* ── empty state ──────────────────────────────────────────────────────── */
-
 .empty {
   padding: 26px 16px;
   text-align: center;
@@ -1768,8 +1667,6 @@ h1.title {
   font-size: var(--fs-md);
   margin-bottom: 4px;
 }
-
-/* ── responsive ───────────────────────────────────────────────────────── */
 
 @media (max-width: 1180px) {
   .shell-2 {

@@ -6,6 +6,7 @@
 import { agentUsernameForRole } from "../agents/role-username.ts";
 import { HUMAN, KIT } from "../gitlab/labels.ts";
 import { isStartNote } from "../gitlab/start-note.ts";
+import { errorMessage } from "../errors.ts";
 import { sleep as defaultSleep } from "../util/timeout.ts";
 
 export type NoteLike = {
@@ -178,6 +179,75 @@ export function humanQuestionFinding(
   };
 }
 
+/**
+ * One read-only branch lookup answer, already classified by its HTTP status:
+ * `kind: "not-found"` is the `404` that GitLab's branch cache serves while it
+ * lags behind a push; `kind: "error"` is every other failing answer, which
+ * waiting cannot change.
+ */
+export type BranchLookupAnswer =
+  | { kind: "present" }
+  | { kind: "not-found"; detail: string }
+  | { kind: "error"; detail: string };
+
+export type BranchWaitContext = {
+  branch: string;
+  project: number | string;
+};
+
+export type BranchWaitDecision =
+  | { verdict: "wait" }
+  | { verdict: "present" }
+  | { verdict: "fail"; message: string };
+
+/**
+ * The branch lookup path for one branch. A branch name with a slash is one
+ * path segment of GitLab's route; leaving it unencoded looks up `spec` and
+ * answers not-found for a branch that exists.
+ */
+export function branchLookupPath(
+  projectId: number | string,
+  branch: string,
+): string {
+  return `/projects/${projectId}/repository/branches/${
+    encodeURIComponent(branch)
+  }`;
+}
+
+/**
+ * Decide what a wait for a pushed branch does with one lookup answer.
+ *
+ * Only not-found keeps waiting, until the deadline; any other error is the
+ * answer itself and fails at once rather than spending the wait budget on
+ * something a retry cannot fix. At the deadline the failure names the branch,
+ * the project and what GitLab last answered, so a reader can tell a slow cache
+ * from a branch that was never created.
+ */
+export function branchWaitDecision(
+  answer: BranchLookupAnswer,
+  elapsedMs: number,
+  deadlineMs: number,
+  context: BranchWaitContext,
+): BranchWaitDecision {
+  if (answer.kind === "present") return { verdict: "present" };
+  if (answer.kind === "error") {
+    return {
+      verdict: "fail",
+      message: `branch ${context.branch} lookup in project ${context.project} failed: ${answer.detail}`,
+    };
+  }
+  if (elapsedMs >= deadlineMs) {
+    return {
+      verdict: "fail",
+      message:
+        `branch ${context.branch} not visible in project ${context.project} after ${
+          Math.round(elapsedMs / 1000)
+        }s: last answer ${answer.detail}`,
+    };
+  }
+  return { verdict: "wait" };
+}
+
 export type PollUntilOpts = {
   timeoutMs: number;
   intervalMs: number;
@@ -265,4 +335,33 @@ export async function pollUntil<T>(
     await opts.onTick?.(elapsed);
     await sleep(opts.intervalMs);
   }
+}
+
+/** GitLab's one refusal that says only that it has not seen the push yet. */
+const BRANCH_NOT_SEEN =
+  /→ 400: \{"message":\{"source_branch":\["does not exist"\]\}\}$/;
+
+/**
+ * Create a merge request from a branch that was just pushed.
+ *
+ * The create can refuse the branch after the branch lookup reported it, so that
+ * lookup is not enough. Only that refusal is tried again; it creates nothing,
+ * so there is never a second merge request. Every other error fails at once.
+ */
+export async function createOnceBranchIsSeen<T>(
+  create: () => Promise<T>,
+  opts: Pick<
+    PollUntilOpts,
+    "timeoutMs" | "intervalMs" | "label" | "onError" | "sleep" | "now"
+  >,
+): Promise<T> {
+  return pollUntil(async () => {
+    try {
+      return await create();
+    } catch (error) {
+      const message = errorMessage(error);
+      if (BRANCH_NOT_SEEN.test(message)) throw error;
+      throw new PollFinding(message);
+    }
+  }, opts);
 }

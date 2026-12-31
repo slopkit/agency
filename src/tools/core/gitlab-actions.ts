@@ -37,7 +37,10 @@ import {
   serializeFrontmatter,
 } from "../../sync/frontmatter.ts";
 import { utcDay } from "../../util/day.ts";
+import { forgeKindFromEnv, forgeTokenFromEnv } from "../../forge/from-env.ts";
+import { memoryCommitIdentity } from "../../memory/repo.ts";
 import { assertAllowed } from "./acl.ts";
+import { pushLocalMerge } from "./merge-push.ts";
 import { projectRoot } from "./project-root.ts";
 import type { StepRunner } from "../step.ts";
 import { linksOf } from "./links.ts";
@@ -602,6 +605,8 @@ export type PushBranchOutput = {
   branch: string;
   files: string[];
   removed: string[];
+  /** The merge of the target branch this push carried, as `main@1a2b3c4d`. */
+  merged?: string;
   /** The branch's page on the host. */
   branchUrl?: string;
   /** The merge request the branch belongs to, when the session has one. */
@@ -627,6 +632,35 @@ export async function pushBranch(
     const root = projectRoot();
     const branch = await resolvePushBranch(ctx, data.branch);
     if (!branch) throw new Error("No branch to push to");
+
+    const identity = memoryCommitIdentity(ctx.role);
+    const merge = await pushLocalMerge({
+      root,
+      branch,
+      destination: async () => ({
+        target: await targetBranchOf(ctx, branch),
+        own: await resolvePushBranch(ctx) === branch,
+      }),
+      commitMessage: data.commitMessage,
+      paths,
+      removals,
+      identity: {
+        name: process.env.GIT_AUTHOR_NAME || identity.name,
+        email: process.env.GIT_AUTHOR_EMAIL || identity.email,
+      },
+      token: forgeTokenFromEnv(),
+      ...(forgeKindFromEnv() === "github" ? { gitUser: "x-access-token" } : {}),
+    });
+    if (merge) {
+      return {
+        pushed: true,
+        reason: "",
+        branch,
+        files: paths,
+        removed: removals,
+        merged: merge.merged,
+      };
+    }
 
     const actions: Array<{
       action: "create" | "update" | "delete";
@@ -687,6 +721,15 @@ export async function pushBranch(
     branchUrl: links.branch(out.branch),
     ...(ctx.mrIid > 0 ? { webUrl: links.change(ctx.mrIid) } : {}),
   };
+}
+
+/** The branch a push to `branch` is meant to merge into. */
+async function targetBranchOf(ctx: ToolContext, branch: string): Promise<string> {
+  if (ctx.mrIid > 0) {
+    const mr = await ctx.forge.getChange(ctx.mrIid);
+    if (mr.sourceBranch === branch && mr.targetBranch) return mr.targetBranch;
+  }
+  return process.env.CI_DEFAULT_BRANCH || "main";
 }
 
 export type AskHumanInput = {

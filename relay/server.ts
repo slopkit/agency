@@ -133,9 +133,7 @@ type DashboardProjects = Array<{ id: string; path: string; name: string }>;
  * it, so a role marker can say which role wrote it. A bare string is an author
  * alone.
  */
-export type { PreviousNote };
 export type FetchPreviousNoteAuthorFn = FetchPreviousNoteFn;
-export type { MarkColdStartHintFn };
 
 export type RelayDeps = {
   /**
