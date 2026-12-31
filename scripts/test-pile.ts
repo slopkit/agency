@@ -10,7 +10,7 @@ import { join } from "node:path";
 
 /** The address is part of the image, see `scripts/test-pile.sh`. */
 const MODEL_PORT = 47118;
-const PATIENCE_MS = 6 * 60_000;
+const PATIENCE_MS = Number(process.env["PATIENCE_MS"] ?? 6 * 60_000);
 
 type Json = Record<string, any>;
 type Call = { name: string; arguments: Json };
@@ -70,8 +70,7 @@ const pile = (tool: string, given: Json): Call => ({
   name: "execute",
   arguments: { code: `return await tools["pile"].${tool}(${JSON.stringify(given)})` },
 });
-const finish = (verdict: string, outcome: string, to?: string): Call =>
-  pile("finish_stage", { verdict, outcome, ...(to ? { to: [to] } : {}) });
+const finish = (verdict: string, outcome: string): Call => pile("finish_stage", { verdict, outcome });
 const clone = (t: Turn) => shell(`test -d shop || git clone -q ${t.url} shop; cd shop && git fetch -q origin && (git switch -q ${t.branch} 2>/dev/null || git switch -qc ${t.branch}) && (git merge -q --ff-only origin/${t.branch} 2>/dev/null || true)`);
 const push = (t: Turn, change: string, message: string) =>
   shell(`cd shop && ${change} && git add -A && git -c user.name=a -c user.email=a@example.test commit -qm '${message}' && git push -q origin ${t.branch}`);
@@ -80,17 +79,19 @@ const read = (t: Turn) => shell(`cd shop && git diff origin/main...origin/${t.br
 const PLAY: Record<string, (t: Turn) => Call[]> = {
   "Plan 1": () => [finish("passed", "The basket shows the total with tax. Criterion: two items of 10 show 24.60.")],
   "Build 1": (t) => [clone(t), push(t, "echo 'total = 20' > total.txt", "Show the total"), finish("passed", "As planned.")],
-  "Review 1": (t) => [clone(t), read(t), finish("returned", "**Mandatory** total.txt:1 leaves out the tax.", "build")],
+  "Review 1": (t) => [clone(t), read(t), finish("returned", "**Mandatory** total.txt:1 leaves out the tax.")],
   "Build 2": (t) => [clone(t), push(t, "echo 'total = 24.60' > total.txt", "Add the tax"), finish("passed", "Fixed: the tax is in.")],
   "Review 2": (t) => [clone(t), read(t), finish("passed", "No findings.")],
   "Test 1": (t) => [
     clone(t),
     shell("grep -qx 'total = 24.60' shop/total.txt"),
     pile("add_artifact", { name: "total.txt", detail: "The total of two items", media_type: "text/plain", text: "total = 24.60" }),
+    // The program for the shell, with the token of the Turn.
+    shell('pile check environments --thread "$PILE_THREAD" && pile thread artifact add shop/total.txt --name by-hand.txt'),
     finish("passed", "Every criterion holds."),
   ],
   "Docs 1": (t) => [clone(t), push(t, "echo '- A new column' >> CHANGELOG.md", "Changelog"), finish("passed", "A line in the changelog.")],
-  "Docs review 1": (t) => [clone(t), read(t), finish("returned", "**Mandatory** CHANGELOG.md names a column nobody sees.", "docs")],
+  "Docs review 1": (t) => [clone(t), read(t), finish("returned", "**Mandatory** CHANGELOG.md names a column nobody sees.")],
   "Docs 2": (t) => [
     clone(t),
     push(t, "sed -i 's/A new column/The basket shows the total with tax/' CHANGELOG.md", "Say what users see"),
@@ -102,6 +103,8 @@ const PLAY: Record<string, (t: Turn) => Call[]> = {
 const played: string[] = [];
 const results: string[] = [];
 const unknown: string[] = [];
+/** What stands in the Thread, once there is one. */
+let log: () => Promise<Json[]> = () => Promise.resolve([]);
 
 const textOf = (message: Json): string =>
   Array.isArray(message.content)
@@ -270,9 +273,10 @@ async function test(): Promise<void> {
     project: project.id,
     text: "The basket should show the total with tax.",
     repos: [repo.id],
-    workflow: template.workflow,
+    workflow: "agency",
   });
   const look = () => api("GET", `acme/threads/${id}`);
+  log = () => api("GET", `acme/threads/${id}/entries`);
   let shown = "";
   const view: Json = await until("the landing", async () => {
     const v = await look();
@@ -297,6 +301,7 @@ async function test(): Promise<void> {
     assert.equal(`agent:${nameOf.get(e.actor.agent)}`, owner, JSON.stringify(e));
   }
   assert.ok(view.artifacts.some((a: Json) => a.name === "total.txt"), "the tester's Artifact");
+  assert.ok(view.artifacts.some((a: Json) => a.name === "by-hand.txt"), `the one sent with \`pile\`:\n${results.join("\n")}`);
   await git("fetch", "-q", "origin");
   assert.equal(await git("show", "origin/main:total.txt"), "total = 24.60\n");
   assert.match(await git("show", "origin/main:CHANGELOG.md"), /The basket shows the total with tax/);
@@ -316,6 +321,8 @@ try {
   await test();
 } catch (error) {
   for (const [name, text] of said) console.error(`--- ${name}:\n${text.slice(-6000)}`);
+  const entries = await log().catch(() => []);
+  console.error(`--- the Thread:\n${entries.slice(-12).map((e) => JSON.stringify(e).slice(0, 600)).join("\n")}`);
   console.error(`--- the last tool results:\n${results.slice(-8).join("\n")}`);
   throw error;
 } finally {

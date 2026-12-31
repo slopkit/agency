@@ -35,5 +35,7 @@
       }
     }
   ],
-  "ignorePatterns": ["node_modules/**", "dist/**", "gitlab-overlay/overlay/**", "e2e/**"]
+  "ignorePatterns": ["node_modules/**", "dist/**", "gitlab-overlay/overlay/**", "e2e/**",
+    // Pile reads it, and has the types it names.
+    "templates/pile/**"]
 }

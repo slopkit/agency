@@ -6,7 +6,9 @@ import { SHARED_DIR, sharedSkills } from "./sync-pile-skills.ts";
 const layer = "layers/pile-roles";
 const stagesDir = "layers/pile-stages/skills";
 const ROLES = ["planner", "developer", "reviewer", "tester", "documenter"];
-const template = readFileSync("templates/pile/workflows/agency.toml", "utf8");
+const template = readFileSync("templates/pile/agency.ts", "utf8");
+/** Each agent's step of the template: whose it is, and the skill it names. */
+const stages = [...template.matchAll(/agent\(who\.([a-z]+), \{[^}]*?`(stage-[a-z]+)`/g)].map(([, owner, skill]) => ({ owner: owner!, skill: skill! }));
 
 function filesUnder(dir: string, rel = ""): string[] {
   return readdirSync(join(dir, rel), { withFileTypes: true }).flatMap((entry) =>
@@ -38,6 +40,16 @@ describe("pile-roles layer", () => {
     }
   });
 
+  it("lets nobody wait for a Check, and sends them to the report before the output", () => {
+    const rules = readFileSync(`${layer}/AGENTS.md`, "utf8");
+    expect(rules.indexOf("`failure_report` first")).toBeGreaterThan(0);
+    expect(rules.indexOf("`failure_report` first")).toBeLessThan(rules.indexOf("`check_log`"));
+    expect(rules).toMatch(/Do not wait for Checks/);
+    for (const file of readdirSync(stagesDir)) {
+      expect(readFileSync(join(stagesDir, file, "SKILL.md"), "utf8"), file).not.toMatch(/`check_log`|\bwait for the Checks\b|`to`/);
+    }
+  });
+
   it("has every skill its texts send an agent to", () => {
     const nix = ["writing", "review-writing", "fetched-skills"]
       .map((name) => readFileSync(`layers/${name}/default.nix`, "utf8"))
@@ -64,21 +76,18 @@ describe("pile-roles layer", () => {
   it("gives every Stage of the template a skill that exists, and an agent the installer makes", () => {
     const install = readFileSync("scripts/pile-install.sh", "utf8");
     const roles = /for role in ([a-z ]+);/.exec(install)![1]!.split(" ");
-    const stages = template.split("[[stage]]").slice(1);
-    expect(stages).toHaveLength(7);
-    for (const stage of stages) {
-      const skill = /`(stage-[a-z]+)`/.exec(stage)![1]!;
+    expect(stages).toHaveLength(6);
+    for (const { owner, skill } of stages) {
       expect(existsSync(`${stagesDir}/${skill}/SKILL.md`), skill).toBe(true);
-      expect(roles).toContain(/owner = "agent:([a-z]+)"/.exec(stage)![1]);
+      expect(roles).toContain(owner);
     }
+    // The names that the file gives to its agents are those that exist.
+    expect([.../= agents\(([^)]+)\)/.exec(template)![1]!.matchAll(/"([a-z]+)"/g)].map(([, name]) => name)).toEqual(roles);
   });
 
   it("gives each role's image the skills of the Stages it owns, and of no other", () => {
     const wanted = new Map(ROLES.map((role) => [role, new Set<string>()]));
-    for (const stage of template.split("[[stage]]").slice(1)) {
-      const owner = /owner = "agent:([a-z]+)"/.exec(stage)![1]!;
-      wanted.get(owner)!.add(`pile-${/`(stage-[a-z]+)`/.exec(stage)![1]!}`);
-    }
+    for (const { owner, skill } of stages) wanted.get(owner)!.add(`pile-${skill}`);
     for (const role of ROLES) {
       expect(composed(role).filter((l) => l.startsWith("pile-stage-")).sort(), role).toEqual([...wanted.get(role)!].sort());
     }

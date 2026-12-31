@@ -13,6 +13,7 @@
     compose = [
       layers.shell
       layers.pile
+      layers.pile-client
       layers.opencode
       layers.deepseek
       layers.unslop

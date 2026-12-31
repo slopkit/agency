@@ -109,6 +109,7 @@
         slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
         review-writing = import ./layers/review-writing/default.nix;
         operator-skills = import ./layers/operator-skills/default.nix;
+        pile-client = import ./layers/pile-client/default.nix;
         pile-roles = import ./layers/pile-roles/default.nix;
       }
       // import ./layers/pile-stages/default.nix;
