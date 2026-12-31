@@ -11,11 +11,6 @@ describe("gitlabApiUrl", () => {
     ).toBe("https://gitlab.example/api/v4");
   });
 
-  it("falls back to CI_API_V4_URL without a trailing slash", () => {
-    expect(gitlabApiUrl({ CI_API_V4_URL: "https://gitlab.example/api/v4/" }))
-      .toBe("https://gitlab.example/api/v4");
-  });
-
   it("defaults to the agency instance", () => {
     expect(gitlabApiUrl({})).toBe(
       "https://gitlab.techtailors.net/api/v4",

@@ -424,7 +424,7 @@ export async function dispatchConversationSession(
 }
 
 /**
- * Delete every session this MR owns, keeping one role when asked.
+ * Delete every session this MR owns.
  *
  * The name carries the MR, so the prefix is the whole membership rule; a
  * session whose name does not start with it belongs to another MR and survives.
@@ -433,16 +433,11 @@ export async function wipeMrSessions(
   deps: Pick<SessionLifecycleDeps, "client" | "relayLog">,
   projectId: string,
   mrIid: number,
-  opts?: { exceptRole?: string },
 ): Promise<number> {
   const { relayLog } = deps;
   const prefix = agencySessionPrefix(projectId, mrIid);
-  const keep = opts?.exceptRole ? `${prefix}${opts.exceptRole}` : null;
   const sessions = await deps.client.list();
-  const matches = sessions.filter((s) => {
-    const name = s.name ?? "";
-    return name.startsWith(prefix) && (keep === null || !name.startsWith(keep));
-  });
+  const matches = sessions.filter((s) => (s.name ?? "").startsWith(prefix));
   relayLog(
     `wipe begin project=${projectId} mr=!${mrIid} prefix=${prefix} ` +
       `matches=${matches.map((s) => s.name ?? s.id).join(",") || "(none)"}`,

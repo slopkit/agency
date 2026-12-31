@@ -20,10 +20,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - GitHub organisations get agent memory: the private repo `<org>/agency-memory`, with the same layout and `memory_*` tools as GitLab's `kit-memory`. `npm run memory:init -- <org>` creates it with your own `gh` sign-in, because the App has no permission to create repositories, and shares it with the App when the App covers selected repositories only. The relay turns memory on for an org's sessions once the App can read the repo. See the relay README, *GitHub connections*.
 
-- A task waiting at `status::draft` for its blockers wakes its planner when the last of them merges. On a merge the relay scans the project's open draft task merge requests, reads each plan's `blocked_by` header from the merge request's own files and head, and wakes the planner of a task whose listed blockers have all merged, with a message naming the merged blocker. A remaining blocker that is open, closed without merging or unreadable leaves the task waiting, and a failed scan is logged without failing the merge.
+- A task whose plan header lists an unmerged blocker stays at draft. The header key `blocked_by` takes a flat comma list of merge request numbers on one line (`blocked_by: 442,443`); when any listed blocker is open, closed without merging or unreadable, or the list or task plan cannot be read, an agent's move from `status::draft` to `status::ready` keeps the task at draft and posts one comment naming each unmerged blocker and its state. No person is asked, a retry with the same blockers and states posts no second comment, and a person's console approval skips the check.
 
 ### Fixed
 
+- `git_push_branch` keeps a merge of the target branch. It pushed the merged files as an ordinary commit, so the merge request went on showing a conflict that was already resolved. A merge that conflicts in a file the push does not name is refused with the file's name.
+- A role's shell command returns when the command ends. Starting a server in the background could leave a subshell holding the output, and the role then waited for it without end.
+- Reading or writing agent memory with a token no longer deletes `~/.git-credentials`. On a person's own machine that file is theirs, and the memory code never wrote it.
+- Agent memory is created in the configured GitLab group only. When the token could not see that group, the first group a search found got the memory project instead; now the call fails and names the group.
+- A plan or spec title with a colon and quotes, such as `Fix: the "x" path`, stays as it is through sync. Each round trip put another backslash before every quote.
+- The nightly re-drive leaves a merge request alone when its newest refused event waits on a person. An older refused event for the same role was driven instead.
+- The daily documentation sweep fails when it cannot read the commits of the default branch, instead of reporting that nothing is missing.
+- `scripts/wait-ci.sh` lists every job of a pipeline and saves its log. It read the first 20 only, so a failed job after those was not named.
 - A merge no longer drops the image publish of the merge before it. A push to `main` cancelled the running `main` pipeline, and when it changed no image inputs itself, nothing published the images of the cancelled one until the next image change. A push to `main` now lets earlier pipelines finish, and an older pipeline that publishes last writes its commit tag only, so `latest` stays at the newest commit.
 - A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
 - A green pipeline on a deploy-approved merge request wakes the role that may merge it: the janitor on a `kit::refactor`, the guardian on its `kit::spec` + `kit::protector` spec. The relay woke the developer for both; on a refactor `mr_merge` refuses the developer, so that session was wasted, and the merge request waited for a person when the janitor had already stopped.
@@ -70,9 +78,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - A GitHub pull request opened with labels woke its role twice: once for the `opened` delivery and once for the first `labeled` one. The open now goes through the same label-wake gate.
 - Agents' notes on GitHub spell labels as GitHub shows them (`status:approved`, not `status::approved`), and a mirrored title's `Draft:` prefix no longer lands in a pull request's title.
 - A merge or close no longer starts a session to find out about it. The merge wipes the merge request's sessions, so a wake sent shortly before looked silent, and the relay sent it again about two minutes later: a new session read everything, reported "already merged" and stayed, or "Dispatch to `<role>` failed" landed on the merged change. The relay now reads the merge request first and stops there. A mention on an already merged or closed one is still sent again.
+- `test-integration-main` waits for GitLab to report the branch it just pushed before creating the merge request. GitLab's cached branch list served `400 source_branch does not exist` for a branch that existed and reddened `main` eight times since 19 December: the old retry gave up after 20 to 57 seconds while the branch appeared 5.5 to 24 seconds later. A branch that never appears still fails the job at the deadline, naming the branch, the project and GitLab's last answer; any lookup error other than not-found fails at once.
 
 ### Security
 
+- `kit:ensure-identities` writes `KIT_TOKEN_OPERATOR` as a protected variable.
+  The operator owns the group, and only jobs on the default branch need its token.
 - The CI template (`agentic.yml`) no longer puts `GITLAB_TOKEN` in the address
   it installs agency from. It showed in the process list of shared shell
   runners, and npm wrote it into the cached `node_modules/.package-lock.json`.

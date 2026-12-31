@@ -76,10 +76,7 @@ describe("matchPlan", () => {
 
   it("ignores a Draft: prefix when comparing titles", () => {
     expect(
-      matchPlan(plan(), [mr({ title: "Draft: Do the thing" })].map((m) => ({
-        ...m,
-        title: m.title,
-      }))),
+      matchPlan(plan(), [mr({ title: "Draft: Do the thing" })]),
     ).toMatchObject({ kind: "linked", confirmedByTitle: true });
   });
 

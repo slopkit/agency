@@ -48,8 +48,6 @@ export function formatTurnLine(
 ): string {
   const lane = turnLane(markers);
   if (lane === "chat") return text;
-  const origin = typeof markers[WAKE_ORIGIN_KEY] === "string"
-    ? markers[WAKE_ORIGIN_KEY] as string
-    : "wake";
+  const origin = markers[WAKE_ORIGIN_KEY] as string;
   return `[${origin}] ${text}`;
 }

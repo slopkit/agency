@@ -11,7 +11,7 @@ import type { MemoryRepo } from "./repo.ts";
 import type { GitLabClient } from "../gitlab/client.ts";
 import { gitLabForge } from "../forge/gitlab.ts";
 
-function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
+function mockCtx(): ToolContext {
   return {
     role: "developer",
     projectId: "1",
@@ -20,7 +20,6 @@ function mockCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     getCurrentLabels: () => Promise.resolve([STATUS.inProgress]),
     getLabelEvents: () => Promise.resolve([]),
     applyStatusChange: vi.fn(() => Promise.resolve()),
-    ...overrides,
   };
 }
 

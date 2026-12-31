@@ -204,8 +204,6 @@ function mergeReaders(ctx: MergeHandlerInput): DependencyWakeReaders | null {
  * Best-effort by design: a label about a merge that already happened must never
  * fail the delivery or delay the split/documenter wake. A failed read with no
  * fallback leaves the status in place, and the nightly report names the record.
- * The write produces a second `label_update` webhook on a merged MR, which
- * resolves no state role today and dispatches nobody.
  */
 async function clearMergedMrLabels(
   ctx: {

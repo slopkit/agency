@@ -51,14 +51,7 @@ export function createCommentTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await comment(
-          ctx,
-          {
-            body: data.body,
-            ...(data.images !== undefined ? { images: data.images } : {}),
-          },
-          step,
-        ),
+        output: await comment(ctx, data, step),
       };
     },
   });
@@ -84,19 +77,7 @@ export function createSplitToPlansTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await splitToPlans(
-          ctx,
-          {
-            items: data.items,
-            ...(data.specSlug !== undefined
-              ? { specSlug: data.specSlug }
-              : {}),
-            ...(data.sourceMrIid !== undefined
-              ? { sourceMrIid: data.sourceMrIid }
-              : {}),
-          },
-          step,
-        ),
+        output: await splitToPlans(ctx, data, step),
       };
     },
   });
@@ -119,26 +100,7 @@ export function createOpenDraftTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await openDraft(
-          ctx,
-          {
-            kind: data.kind,
-            slug: data.slug,
-            title: data.title,
-            ...(data.planPath !== undefined
-              ? { planPath: data.planPath }
-              : {}),
-            ...(data.paths !== undefined ? { paths: data.paths } : {}),
-            ...(data.sourceBranch !== undefined
-              ? { sourceBranch: data.sourceBranch }
-              : {}),
-            ...(data.description !== undefined
-              ? { description: data.description }
-              : {}),
-            ...(data.preview !== undefined ? { preview: data.preview } : {}),
-          },
-          step,
-        ),
+        output: await openDraft(ctx, data, step),
       };
     },
   });
@@ -157,18 +119,7 @@ export function createPushBranchTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await pushBranch(
-          ctx,
-          {
-            commitMessage: data.commitMessage,
-            paths: data.paths,
-            ...(data.removals !== undefined
-              ? { removals: data.removals }
-              : {}),
-            ...(data.branch !== undefined ? { branch: data.branch } : {}),
-          },
-          step,
-        ),
+        output: await pushBranch(ctx, data, step),
       };
     },
   });
@@ -182,11 +133,7 @@ export function createMergeTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await merge(
-          ctx,
-          data.mrIid !== undefined ? { mrIid: data.mrIid } : {},
-          step,
-        ),
+        output: await merge(ctx, data, step),
       };
     },
   });
@@ -203,14 +150,7 @@ export function createAskHumanTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await askHuman(
-          ctx,
-          {
-            question: data.question,
-            ...(data.mrIid !== undefined ? { mrIid: data.mrIid } : {}),
-          },
-          step,
-        ),
+        output: await askHuman(ctx, data, step),
       };
     },
   });
@@ -243,17 +183,7 @@ export function createRetypeTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await retypeMr(
-          ctx,
-          {
-            kind: data.kind,
-            ...(data.title !== undefined ? { title: data.title } : {}),
-            ...(data.description !== undefined
-              ? { description: data.description }
-              : {}),
-          },
-          step,
-        ),
+        output: await retypeMr(ctx, data, step),
       };
     },
   });
@@ -271,15 +201,7 @@ export function createUpdateDescriptionTool(ctx: ToolContext) {
     durable: true,
     async run({ data, step }) {
       return {
-        output: await updateDescription(
-          ctx,
-          {
-            section: data.section,
-            markdown: data.markdown,
-            ...(data.mrIid !== undefined ? { mrIid: data.mrIid } : {}),
-          },
-          step,
-        ),
+        output: await updateDescription(ctx, data, step),
       };
     },
   });

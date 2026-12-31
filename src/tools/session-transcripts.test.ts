@@ -302,7 +302,8 @@ describe("collectTranscriptSummary", () => {
     expect(aggSql).not.toContain("count(b.seq) AS batches");
   });
 
-  it("emits text-typed coalesce arms in the excerpts query", async () => {
+  /** One developer session behind the SQL the summary asks, in call order. */
+  function recordedQueries(stream: Record<string, number> = {}) {
     const calls: string[] = [];
     const query = async (sql: string) => {
       calls.push(sql);
@@ -323,11 +324,17 @@ describe("collectTranscriptSummary", () => {
             batches: 1,
             tool_calls: 0,
             tool_errors: 0,
+            ...stream,
           }],
         };
       }
       return { rows: [] };
     };
+    return { calls, query };
+  }
+
+  it("emits text-typed coalesce arms in the excerpts query", async () => {
+    const { calls, query } = recordedQueries();
     await collectTranscriptSummary(query as never, {
       sinceDays: 7,
       maxSessions: 10,
@@ -480,31 +487,7 @@ describe("collectTranscriptSummary", () => {
   });
 
   it("joins origin on the turn's input entry, not on prompt text", async () => {
-    const calls: string[] = [];
-    const query = async (sql: string) => {
-      calls.push(sql);
-      if (sql.includes("flue_agent_submissions")) {
-        return {
-          rows: [{
-            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
-            status: "success",
-            total: 1,
-            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
-          }],
-        };
-      }
-      if (sql.includes("flue_conversation_streams")) {
-        return {
-          rows: [{
-            path: "agents/developer/kit-mr-9-developer",
-            batches: 1,
-            tool_calls: 0,
-            tool_errors: 0,
-          }],
-        };
-      }
-      return { rows: [] };
-    };
+    const { calls, query } = recordedQueries();
     await collectTranscriptSummary(query as never, {
       sinceDays: 7,
       maxSessions: 10,
@@ -519,31 +502,7 @@ describe("collectTranscriptSummary", () => {
   });
 
   it("drops \\u0000-bearing batches from both queries", async () => {
-    const calls: string[] = [];
-    const query = async (sql: string) => {
-      calls.push(sql);
-      if (sql.includes("flue_agent_submissions")) {
-        return {
-          rows: [{
-            session_key: 'agent-session:["developer","kit-mr-9-developer"]',
-            status: "success",
-            total: 1,
-            last_at: Date.parse("2026-10-02T00:00:00.000Z"),
-          }],
-        };
-      }
-      if (sql.includes("flue_conversation_streams")) {
-        return {
-          rows: [{
-            path: "agents/developer/kit-mr-9-developer",
-            batches: 2,
-            tool_calls: 1,
-            tool_errors: 0,
-          }],
-        };
-      }
-      return { rows: [] };
-    };
+    const { calls, query } = recordedQueries({ batches: 2, tool_calls: 1 });
     await collectTranscriptSummary(query as never, {
       sinceDays: 7,
       maxSessions: 10,

@@ -306,6 +306,9 @@ describe("publish-agents CI jobs", () => {
     // `flake.nix` decides whether kit's prebuilt root is reused; a change there
     // can turn the layer back into a source build.
     expect(chromium).toContain("flake.nix");
+    // The freshness read-back builds the layer card address and probes it
+    // through the shared registry module, so a change there is a chromium input.
+    expect(chromium).toContain("src/ci/registry.ts");
   });
 });
 
@@ -462,6 +465,7 @@ function runPublishScript(
     mkdirSync(join(dir, "scripts"), { recursive: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
     mkdirSync(join(dir, "src", "util"), { recursive: true });
+    mkdirSync(join(dir, "src", "ci"), { recursive: true });
     cpSync(
       "scripts/ci-publish-agents.sh",
       join(dir, "scripts/ci-publish-agents.sh"),
@@ -475,6 +479,7 @@ function runPublishScript(
       join(dir, "scripts/fleet-inventory.ts"),
     );
     cpSync("src/errors.ts", join(dir, "src", "errors.ts"));
+    cpSync("src/ci/registry.ts", join(dir, "src", "ci", "registry.ts"));
     cpSync("src/util/cli-args.ts", join(dir, "src", "util", "cli-args.ts"));
     cpSync(
       "scripts/publish-dry-run.ts",

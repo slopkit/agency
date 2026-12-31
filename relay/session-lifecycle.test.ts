@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import type { RuntimeSession } from "@slopkit/runtime-client";
-import type { AgentWork } from "../src/relay/types.ts";
 import {
   createOrJoinSession,
   dispatchConversationSession,
@@ -10,6 +9,7 @@ import {
   type SessionCreateRequest,
   type SessionLifecycleDeps,
 } from "./session-lifecycle.ts";
+import { operatorWork } from "./test-support.ts";
 
 function session(
   partial: Partial<RuntimeSession> & Pick<RuntimeSession, "id" | "name">,
@@ -28,7 +28,6 @@ type MockClient = {
   prompted: Array<{ id: string; prompt: string }>;
   deleted: string[];
   resumed: string[];
-  listCalls: number;
 };
 
 function mockClient(existing: RuntimeSession[] = []): MockClient {
@@ -40,7 +39,6 @@ function mockClient(existing: RuntimeSession[] = []): MockClient {
   const prompted: Array<{ id: string; prompt: string }> = [];
   const deleted: string[] = [];
   const resumed: string[] = [];
-  const counters = { listCalls: 0 };
 
   const client: SessionClient = {
     async getByName(name: string) {
@@ -48,7 +46,6 @@ function mockClient(existing: RuntimeSession[] = []): MockClient {
       return byName.get(name) ?? null;
     },
     async list() {
-      counters.listCalls += 1;
       return [...byName.values()];
     },
     async create(input: SessionCreateRequest) {
@@ -88,30 +85,11 @@ function mockClient(existing: RuntimeSession[] = []): MockClient {
     prompted,
     deleted,
     resumed,
-    get listCalls() {
-      return counters.listCalls;
-    },
   };
 }
 
 const OPERATOR_NAME = "agency-operator-47-102";
 const CHAT_STACK_URL = "https://gitlab.techtailors.net/slopkit/chat-stack.git";
-
-const operatorWork: AgentWork = {
-  projectId: "102",
-  projectPath: "slopkit/agency",
-  mrIid: 47,
-  mrId: 4711,
-  role: "operator",
-  message: "@bot-operator have a look at this MR",
-  reason: "human_note",
-  mode: "agent",
-  noteId: 61,
-  noteBody: "@bot-operator have a look at this MR",
-  author: "alice",
-  mrTitle: "Add auth",
-  mrUrl: "https://gitlab.example/slopkit/agency/-/merge_requests/47",
-};
 
 /** The module's inputs, with the dispatcher's bindings stubbed to silence. */
 function lifecycleDeps(

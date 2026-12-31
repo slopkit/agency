@@ -165,13 +165,9 @@ export function roleFindings(grade: RoleGrade): Finding[] {
   return out;
 }
 
-/** The comparison key the description marker carries: one line, findings only. */
-export function findingKey(findings: readonly Finding[]): string {
-  return findings.map((f) => f.key).join(" | ");
-}
-
+/** The comparison key the description carries: one line, findings only. */
 export function rosterMarker(findings: readonly Finding[]): string {
-  return `<!-- roster:${findingKey(findings)} -->`;
+  return `<!-- roster:${findings.map((f) => f.key).join(" | ")} -->`;
 }
 
 export function issueBody(findings: readonly Finding[]): string {

@@ -48,7 +48,10 @@ needs `status::deploy-approved` and a green pipeline — no human approval. Agen
 is a question: `mr_ask_human` applies `human::question` and posts the question, a human reply clears
 the label and wakes the agent, and `mr_merge` refuses while the question is open. A merge also clears
 every `status::*` label — status describes live work, and a merged MR has none — whether it came from
-`mr_merge` or from the GitLab console. See `AGENTS.md`.
+`mr_merge` or from the GitLab console. A `kit::task` whose task plan header lists unmerged blockers
+in `blocked_by` stays at `status::draft` when an agent moves it to `status::ready`: one comment names
+each unmerged blocker and its state, and no person is asked. A person's console approval still moves
+it to ready. See `AGENTS.md`.
 
 A role restarts a failed CI job of its own merge request with `mr_restart_job`, at most twice for the
 same job on the same commit, and asks a person after that. See `docs/architecture/dispatch.md`,

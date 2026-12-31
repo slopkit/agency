@@ -182,7 +182,6 @@ export type CiRestart = {
   restart(jobId: number): Promise<CiJob>;
 };
 
-/** A change, or one note on it. `name` is the host's emoji name. */
 /** An issue as the relay reads it: what a summon on it is about. */
 export type Issue = {
   number: number;

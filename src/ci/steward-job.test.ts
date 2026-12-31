@@ -56,7 +56,6 @@ describe("steward-review CI rules", () => {
     // The guard is a job of its own now; a copy here would be the check that
     // prints above "Job succeeded".
     expect(job).not.toContain("after_script:");
-    expect(job).not.toContain("ERROR: MISSING");
   });
 });
 

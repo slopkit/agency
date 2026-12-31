@@ -8,7 +8,6 @@ import {
   deliveryAccount,
   hostedAccountId,
   hostedTenantId,
-  legacyHostedTenantId,
   refreshTenantName,
   waitlistedAccount,
   isHosted,
@@ -63,7 +62,6 @@ describe("hosted settings", () => {
     expect(() => hostedTenantId({ id: 42, login: "acme_corp" })).toThrow();
     expect(() => hostedTenantId({ id: 0, login: "acme" })).toThrow();
     expect(() => hostedTenantId({ id: Number.NaN, login: "acme" })).toThrow();
-    expect(legacyHostedTenantId("Acme-Corp")).toBe("gh-acme-corp");
   });
 
   it("reads the account from a delivery", () => {

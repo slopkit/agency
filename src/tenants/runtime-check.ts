@@ -13,7 +13,6 @@ import type { HostedRuntime } from "./hosted.ts";
 export type RuntimeCheckDeps = {
   lookup?: (host: string) => Promise<string[]>;
   fetch?: typeof fetch;
-  timeoutMs?: number;
 };
 
 /** Always refused, whatever the deploy configures. */
@@ -102,7 +101,7 @@ export async function checkOwnRuntime(
     const res = await (deps.fetch ?? fetch)(`${base}/v1/sessions`, {
       headers: { authorization: `Bearer ${input.token.trim()}`, accept: "application/json" },
       redirect: "manual",
-      signal: AbortSignal.timeout(deps.timeoutMs ?? 5_000),
+      signal: AbortSignal.timeout(5_000),
     });
     status = res.status;
   } catch {

@@ -307,9 +307,7 @@ export function secretStoreFromEnv(
     async get(ref) {
       const parsed = parseSecretRef(ref);
       if (parsed.scheme === "env") return fromEnv.get(ref);
-      if (!bao) {
-        throw new Error(`${ref} needs OpenBao, but BAO_ADDR is not set`);
-      }
+      if (!bao) throw new Error(baoOnly(ref));
       return bao.get(ref);
     },
     async put(ref, value, opts) {

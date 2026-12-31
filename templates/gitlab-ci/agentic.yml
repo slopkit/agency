@@ -324,8 +324,6 @@ kit:janitor-survey:
 kit:documenter-sweep:
   extends: .kit_node
   stage: maintenance
-  tags:
-    - nix
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/documenter-sweep.ts"
   retry:
@@ -344,8 +342,6 @@ kit:documenter-sweep:
 kit:documenter-sweep-now:
   extends: .kit_node
   stage: sync
-  tags:
-    - nix
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/documenter-sweep.ts"
   rules:
@@ -363,8 +359,6 @@ kit:documenter-sweep-now:
 kit:indexer-review:
   extends: .kit_node
   stage: maintenance
-  tags:
-    - nix
   script:
     - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
@@ -386,8 +380,6 @@ kit:indexer-review:
 kit:indexer-map:
   extends: .kit_node
   stage: sync
-  tags:
-    - nix
   script:
     - export GITLAB_TOKEN="$KIT_TOKEN_INDEXER"
     - KIT_INDEXER_FORCE=1 node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-map.ts"
@@ -400,8 +392,6 @@ kit:indexer-map:
 kit:indexer-survey:
   extends: .kit_node
   stage: sync
-  tags:
-    - nix
   script:
     - node --experimental-strip-types "$KIT_AGENCY_ROOT/src/cli/indexer-daily.ts"
   rules:

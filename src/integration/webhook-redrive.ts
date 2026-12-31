@@ -192,11 +192,16 @@ function newestFirst(a: RefusedEntry, b: RefusedEntry): number {
     (a.skipReason ?? "").localeCompare(b.skipReason ?? "");
 }
 
+/**
+ * One key per project, merge request and role, whether the event is a candidate
+ * or a skip: the newest event decides for the older ones. An event that names no
+ * role decides for none, so its skip reason keeps it apart.
+ */
 function entryKey(entry: RefusedEntry): string {
-  const base = `${entry.projectId}:${entry.mrIid}:${entry.role ?? "-"}`;
-  return entry.skipReason === undefined
-    ? base
-    : `${base}:skip:${entry.skipReason}`;
+  const base = `${entry.projectId}:${entry.mrIid}`;
+  return entry.role === null
+    ? `${base}:-:skip:${entry.skipReason ?? ""}`
+    : `${base}:${entry.role}`;
 }
 
 /**
