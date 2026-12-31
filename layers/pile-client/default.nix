@@ -7,10 +7,10 @@
 # prints the version and the hash.
 { lib, pkgs, ... }:
 let
-  version = "0.0.0";
+  version = "0.1.0-202612310853.gb72625b5";
   program = pkgs.fetchurl {
     url = "https://code.slopkit.dev/pkg/slopkit/files/pile-client/${version}/pile";
-    hash = "sha256-6PgBw1tluRPcQaf1IehFtRr2p3Hl1Pw2/dkbiEvAg04=";
+    hash = "sha256-Bsn6XGZkDu8v3wrY+PutxTFA/p0LDX/lGg5fvuXkRNE=";
   };
   # One static file.
   client = pkgs.runCommand "pile-client-${version}" { } "install -Dm755 ${program} $out/bin/pile";
