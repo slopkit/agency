@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- In SlopKit Pile, a role shows a result with many parts on one drawn page (`show_ui`) before it ends its Stage: three or more pictures, how several things came out, or numbers to compare. The tester puts what does not work at the top and the pictures of a criterion side by side. Everything else stays words.
 - The tester in Pile can read a shared cache of compiled Rust code: the image `agency-pile-tester` composes the new `layers/rust-cache`, which hands it the optional secret `MBX_CACHE_TOKEN` of the token that starts it. See [docs/pile.md](docs/pile.md).
 - Agency brings the cards of its tools (`mr_comment`, `mr_open_draft`, `git_push_branch` and seven more) to Rig's session page itself, from `src/chat/cards.tsx`. They were part of `@slopkit/chat` before and look the same. Needs a Rig with `chatModules`.
 - Agency's roles can work in SlopKit Pile, a server where people and agents take work through the Stages of a Workflow. `scripts/pile-install.sh` makes the planner, developer, reviewer, tester and documenter in an Organisation and saves the workflow `agency`; each role's own image, `agency-pile-<role>`, runs it on Rig with Pile's own tools, without a relay, labels or a forge token. See [docs/pile.md](docs/pile.md).
