@@ -20,6 +20,7 @@ in
   node = import ./agency-tester/hunt-node.nix { base = kit.layers.node; };
   pile-client = import ../layers/pile-client/default.nix;
   pile-roles = import ../layers/pile-roles/default.nix;
+  rust-cache = import ../layers/rust-cache/default.nix;
   review-writing = import ../layers/review-writing/default.nix;
   writing = import ../layers/writing/default.nix;
 }

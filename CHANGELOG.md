@@ -6,6 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- The tester in Pile can read a shared cache of compiled Rust code: the image `agency-pile-tester` composes the new `layers/rust-cache`, which hands it the optional secret `MBX_CACHE_TOKEN` of the token that starts it. See [docs/pile.md](docs/pile.md).
 - Agency brings the cards of its tools (`mr_comment`, `mr_open_draft`, `git_push_branch` and seven more) to Rig's session page itself, from `src/chat/cards.tsx`. They were part of `@slopkit/chat` before and look the same. Needs a Rig with `chatModules`.
 - Agency's roles can work in SlopKit Pile, a server where people and agents take work through the Stages of a Workflow. `scripts/pile-install.sh` makes the planner, developer, reviewer, tester and documenter in an Organisation and saves the workflow `agency`; each role's own image, `agency-pile-<role>`, runs it on Rig with Pile's own tools, without a relay, labels or a forge token. See [docs/pile.md](docs/pile.md).
 - In SlopKit Pile, Agency's roles read why a Check failed before its output, run a Check again only when the code is not at fault, and do not wait for Checks inside a Turn. Their images have the program `pile` for the shell. The workflow is `.pile/agency.ts` now, because Pile reads Workflows in TypeScript: run `scripts/pile-install.sh` again. Conflicts and failed Checks go back to Build, so the Stage skill `stage-land` is gone, and a review sends work back without naming a Stage, which Pile no longer takes.

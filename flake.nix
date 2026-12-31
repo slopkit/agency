@@ -111,6 +111,7 @@
         operator-skills = import ./layers/operator-skills/default.nix;
         pile-client = import ./layers/pile-client/default.nix;
         pile-roles = import ./layers/pile-roles/default.nix;
+        rust-cache = import ./layers/rust-cache/default.nix;
       }
       // import ./layers/pile-stages/default.nix;
 

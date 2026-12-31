@@ -9,6 +9,8 @@
   ];
   agent.compose = [
     layers.devenv
+    # It builds what it tries, in a session that has built nothing yet.
+    layers.rust-cache
     layers.review-writing
     layers.osmani-browser
     layers.impeccable
