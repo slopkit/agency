@@ -20,6 +20,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - GitHub organisations get agent memory: the private repo `<org>/agency-memory`, with the same layout and `memory_*` tools as GitLab's `kit-memory`. `npm run memory:init -- <org>` creates it with your own `gh` sign-in, because the App has no permission to create repositories, and shares it with the App when the App covers selected repositories only. The relay turns memory on for an org's sessions once the App can read the repo. See the relay README, *GitHub connections*.
 
+- A task whose plan header lists an unmerged blocker stays at draft. The header key `blocked_by` takes a flat comma list of merge request numbers on one line (`blocked_by: 442,443`); when any listed blocker is open, closed without merging or unreadable, or the list or task plan cannot be read, an agent's move from `status::draft` to `status::ready` keeps the task at draft and posts one comment naming each unmerged blocker and its state. No person is asked, a retry with the same blockers and states posts no second comment, and a person's console approval skips the check.
+
 ### Fixed
 
 - A merge no longer drops the image publish of the merge before it. A push to `main` cancelled the running `main` pipeline, and when it changed no image inputs itself, nothing published the images of the cancelled one until the next image change. A push to `main` now lets earlier pipelines finish, and an older pipeline that publishes last writes its commit tag only, so `latest` stays at the newest commit.
