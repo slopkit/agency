@@ -77,6 +77,28 @@ function mergeEvent(
   };
 }
 
+function closeEvent(
+  change: Partial<ChangeEvent["change"]> = {},
+): ChangeEvent {
+  return {
+    kind: "change",
+    hostKind: "merge_request",
+    repo: { id: "42", path: "group/project", defaultBranch: "main" },
+    actor: { username: "alice" },
+    action: "close",
+    change: {
+      number: 12,
+      id: 7712,
+      title: "Fix the thing",
+      state: "closed",
+      labels: ["kit::task", "status::ready"],
+      url: "https://gitlab.example/group/project/-/merge_requests/12",
+      ...change,
+    },
+    labelDelta: { added: [], removed: [] },
+  };
+}
+
 function makeInput(overrides: Partial<AgentDispatchInput> = {}) {
   const dispatched: AgentWork[] = [];
   const dispatch = overrides.dispatch ??
@@ -140,6 +162,342 @@ function readers(opts: {
     readFileAtRef: ReturnType<typeof vi.fn>;
   };
 }
+
+describe("close handler — dependency wake on a close without merging", () => {
+  it("wakes the waiting task's planner while another blocker stays open", async () => {
+    const order: string[] = [];
+    const dispatch = vi.fn(async (work: AgentWork) => {
+      order.push(`${work.role}:${work.mrIid}:${work.reason}`);
+    });
+    const readMr = vi.fn(async () => ({
+      id: 99,
+      labels: [],
+      state: "open",
+    }));
+    const scan = readers({
+      candidates: [candidate(21)],
+      plan: () => taskPlan("12,99"),
+      readMr,
+    });
+    const { input } = makeInput({
+      dispatch,
+      readMr,
+      listDraftTasks: scan.listDraftTasks,
+      listChangeFiles: scan.listChangeFiles,
+      readFileAtRef: scan.readFileAtRef,
+      subscriptionLine: "Subscribed by @maintainer on !12.",
+    });
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 2 });
+    expect(order).toEqual(["wipe:12:mr_closed", "planner:21:dependency_closed"]);
+    // A close gate does not need another blocker's state, so it reads none.
+    expect(readMr).not.toHaveBeenCalled();
+
+    const wake = dispatch.mock.calls[1][0];
+    expect(wake).toMatchObject({
+      projectId: "42",
+      projectPath: "group/project",
+      mrIid: 21,
+      mrId: 9021,
+      role: "planner",
+      mode: "agent",
+      reason: "dependency_closed",
+      dependencyWake: { kind: "closed", blockerIid: 12 },
+    });
+    expect(wake.message).toContain("!12");
+    expect(wake.message).toContain("Fix the thing");
+    expect(wake.message).toContain("closed without merging");
+    expect(wake.message).toContain("order may need re-evaluating");
+    expect(wake.message).not.toContain("unblocked");
+    expect(wake.message).not.toContain("Subscribed by");
+    expect(wake.mrNotOpenAtWake).toBeUndefined();
+    expect("mrNotOpenAtWake" in wake).toBe(false);
+  });
+
+  it("wakes even when another listed blocker is closed or unreadable", async () => {
+    for (const state of ["closed", "unreadable"] as const) {
+      const readMr = vi.fn(async () => {
+        if (state === "unreadable") throw new Error("503 from GitLab");
+        return { id: 99, labels: [], state: "closed" };
+      });
+      const scan = readers({
+        candidates: [candidate(21)],
+        plan: () => taskPlan("12,99"),
+        readMr,
+      });
+      const { input, dispatched } = makeInput({
+        readMr,
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 2 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe", "planner"]);
+      expect(readMr).not.toHaveBeenCalled();
+    }
+  });
+
+  it("wakes both waiting planners within the scan ceiling", async () => {
+    const scan = readers({
+      candidates: [candidate(21), candidate(22)],
+      plan: () => taskPlan("12"),
+    });
+    const { input, dispatched } = makeInput({
+      listDraftTasks: scan.listDraftTasks,
+      listChangeFiles: scan.listChangeFiles,
+      readFileAtRef: scan.readFileAtRef,
+    });
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 3 });
+    expect(
+      dispatched.filter((work) => work.role === "planner").map((work) =>
+        work.mrIid
+      ),
+    ).toEqual([21, 22]);
+  });
+
+  it("wakes nobody for an unrelated close, a blocker-less task or a ready task", async () => {
+    const scan = readers({
+      candidates: [
+        candidate(21),
+        candidate(22, { labels: ["kit::task", "status::ready"] }),
+        candidate(23),
+      ],
+      plan: (path) => {
+        if (path.includes("task-21")) return taskPlan("99");
+        if (path.includes("task-23")) return taskPlan();
+        return taskPlan("12");
+      },
+    });
+    const { input, dispatched } = makeInput({
+      listDraftTasks: scan.listDraftTasks,
+      listChangeFiles: scan.listChangeFiles,
+      readFileAtRef: scan.readFileAtRef,
+    });
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+  });
+
+  it("keeps the wipe, entry line and count of one when no task lists the closer", async () => {
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+      lines.push(args.map(String).join(" "));
+    });
+    try {
+      const scan = readers({ candidates: [] });
+      const { input, dispatched } = makeInput({
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched).toHaveLength(1);
+      expect(dispatched[0]?.role).toBe("wipe");
+      expect(
+        lines.filter((line) =>
+          line ===
+            "relay: mr project=42 mr=!12 action=close labels=kit::task,status::ready"
+        ),
+      ).toHaveLength(1);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("performs no scan when the readers are not wired", async () => {
+    const { input, dispatched } = makeInput();
+    const result = await dispatchAgentEvent(closeEvent(), input);
+    expect(result).toEqual({ dispatched: 1 });
+    expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+  });
+
+  it("does not treat a close event that reports a merge as a close without merging", async () => {
+    for (const change of [
+      { state: "merged" as const },
+      { state: "closed" as const, mergedAt: "2026-12-30T09:00:00Z" },
+    ]) {
+      const scan = readers({
+        candidates: [candidate(21)],
+        plan: () => taskPlan("12"),
+      });
+      const { input, dispatched } = makeInput({
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(change), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+      expect(scan.listDraftTasks).not.toHaveBeenCalled();
+      expect(scan.readFileAtRef).not.toHaveBeenCalled();
+    }
+  });
+
+  it("logs a failed listing and still completes the close", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const listDraftTasks = vi.fn(async () => {
+        throw new Error("list failed: 502 from GitLab");
+      });
+      const { input, dispatched } = makeInput({
+        apiToken: "glpat-secret-token",
+        listDraftTasks,
+        listChangeFiles: vi.fn(async () => []),
+        readFileAtRef: vi.fn(async () => null),
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+      const logged = error.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(logged).toContain("dependency scan failed");
+      expect(logged).toContain("mr=!12");
+      expect(logged).toContain("list failed");
+      expect(logged).not.toContain("glpat-secret-token");
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("skips a candidate whose changed-file or plan read fails and still wakes another", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const scan = readers({
+        candidates: [candidate(21), candidate(22), candidate(23)],
+        files: (mrIid) => {
+          if (mrIid === 21) throw new Error("diffs 502");
+          return [`.slopkit/plans/tasks/task-${mrIid}/plan.md`];
+        },
+        plan: (path) => {
+          if (path.includes("task-22")) throw new Error("file 502");
+          return taskPlan("12");
+        },
+      });
+      const { input, dispatched } = makeInput({
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 2 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe", "planner"]);
+      expect(dispatched[1]?.mrIid).toBe(23);
+      const skipped = log.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(skipped).toContain("candidate=!21");
+      expect(skipped).toContain("changed files unreadable");
+      expect(skipped).toContain("candidate=!22");
+      expect(skipped).toContain("plan unreadable");
+    } finally {
+      error.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it("skips unusable plans and logs no token or plan body", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const body = "PLAN-BODY-MARKER";
+      const scan = readers({
+        candidates: [
+          candidate(21),
+          candidate(22),
+          candidate(23),
+          candidate(24),
+          candidate(25),
+        ],
+        files: (mrIid) => {
+          if (mrIid === 21) return ["README.md"];
+          if (mrIid === 22) {
+            return [
+              ".slopkit/plans/tasks/one/plan.md",
+              ".slopkit/plans/tasks/two/plan.md",
+            ];
+          }
+          if (mrIid === 23) {
+            return [".slopkit/plans/tasks/../../etc/plan.md"];
+          }
+          return [`.slopkit/plans/tasks/task-${mrIid}/plan.md`];
+        },
+        plan: (path) => {
+          if (path.includes("task-24")) return null;
+          return `${taskPlan("0")}${body}`;
+        },
+      });
+      const readMr = vi.fn(async () => ({
+        id: 99,
+        labels: [],
+        state: "open",
+      }));
+      const { input, dispatched } = makeInput({
+        readMr,
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+      // The invalid task-plan path is refused and the plan is never read.
+      expect(scan.readFileAtRef).not.toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: ".slopkit/plans/tasks/../../etc/plan.md",
+        }),
+      );
+      expect(readMr).not.toHaveBeenCalled();
+      const lines = log.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(lines).toContain("candidate=!21 reason=no task plan file");
+      expect(lines).toContain("candidate=!22 reason=2 task plan files");
+      expect(lines).toContain("candidate=!23 reason=no task plan file");
+      expect(lines).toContain("candidate=!24 reason=task plan missing at head");
+      expect(lines).toContain("candidate=!25 reason=blocked_by unparseable");
+      expect(lines).not.toContain("PLAN-BODY-MARKER");
+      expect(lines).not.toContain("token");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("skips an unparseable header without reading any blocker", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const scan = readers({
+        candidates: [candidate(21)],
+        plan: () => taskPlan("12,,\n  - 13"),
+      });
+      const { input, dispatched } = makeInput({
+        listDraftTasks: scan.listDraftTasks,
+        listChangeFiles: scan.listChangeFiles,
+        readFileAtRef: scan.readFileAtRef,
+      });
+      const result = await dispatchAgentEvent(closeEvent(), input);
+      expect(result).toEqual({ dispatched: 1 });
+      expect(dispatched.map((work) => work.role)).toEqual(["wipe"]);
+      const lines = log.mock.calls.map((call) => call.join(" ")).join("\n");
+      expect(lines).toContain("blocked_by unparseable");
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it("names the closed blocker by number when the event carries no title", async () => {
+    const scan = readers({
+      candidates: [candidate(21)],
+      plan: () => taskPlan("12"),
+    });
+    const { input, dispatched } = makeInput({
+      listDraftTasks: scan.listDraftTasks,
+      listChangeFiles: scan.listChangeFiles,
+      readFileAtRef: scan.readFileAtRef,
+    });
+    await dispatchAgentEvent(closeEvent({ title: "" }), input);
+    const wake = dispatched.find((work) => work.role === "planner");
+    expect(wake?.message).toContain("Blocker !12 closed without merging");
+    expect(wake?.message).not.toContain('""');
+  });
+});
 
 describe("merge handler — dependency wake on a merge", () => {
   it("wakes the waiting task's planner once, naming the merged blocker", async () => {

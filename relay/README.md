@@ -42,7 +42,7 @@ note’s agent when that differs from state.
 | `status::testing-done` | Wake the documenter with the in-MR docs-step prompt |
 | `status::documented` | Wake the reviewer with the docs-review prompt, in the session that reviewed the code |
 | `kit::docs` merge | Wipe the MR's sessions only; the merge then runs the dependency scan |
-| MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*` |
+| MR close | Wipe sessions named `agency-{projectId}-{mrIid}-*`. A close that leaves the MR unmerged also wakes the planner of any waiting `status::draft` task whose plan's `blocked_by` header lists the closed MR, naming it and asking for re-evaluation of the order — even while another listed blocker stays open; a merged-state close event wakes nobody through this path |
 | MR reopen | Cold-start marker for the next wake |
 | MR pipeline failed / green | Wake the kind's green owner — the developer, the janitor on a `kit::refactor`, the guardian on a `kit::protector` — for any waiting state but `draft` and `blocked`, and the documenter on a `kit::docs` MR the merge gate would accept: fix a red pipeline; merge a green one when the gate accepts it (a `kit::protector` without `kit::spec` is the developer's to merge). The wake reaches the role even after its own note — "merging once the pipeline is green" is not a reason to swallow the result — and three consecutive failures switch to one "ask a human" wake. A `failed` pipeline with no failed job (a verdict check on a green run) is not CI-failed: it wakes nobody and does not count toward that cap |
 | Pipeline / matched MR (operator subscription) | Prompt the operator session that owns the matching subscription; a subscription never creates one |

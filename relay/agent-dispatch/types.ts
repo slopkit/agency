@@ -97,9 +97,14 @@ export type DependencyScanSlice = {
   readFileAtRef?: ReadFileAtRefFn;
 };
 
-/** The close event's slice: the runtime check and the wipe closure. */
-export type CloseDispatchSlice = {
+/**
+ * The close event's slice: the runtime check, the wipe closure and the
+ * dependency scan readers for a close without merging.
+ */
+export type CloseDispatchSlice = DependencyScanSlice & {
   projectId: string;
+  projectPath?: string;
+  apiToken: string;
   dispatchDeps: DispatchDeps | null;
 };
 
