@@ -81,10 +81,10 @@ never answers still fails the job, naming the call and how many attempts it made
 
 ## Delivery shape
 
-- Size: small
-- Shape: two tasks
-- Rationale: one decision in the integration harness and one retry rule in the nightly reports.
-  They share no code and neither changes a product path.
+- Size: medium
+- Shape: single-epic
+- Rationale: two independent fixes with no shared code, one decision in the integration harness
+  and one retry rule in the nightly reports, so the split is one epic with two tasks.
 
 ## User Stories
 
@@ -142,7 +142,8 @@ never answers still fails the job, naming the call and how many attempts it made
   with the cases the runs show: retyped to `kit::task`, retyped to `kit::epic`, still `kit::spec`,
   and the spec carry-over case where one merge request carries both `kit::spec` and `kit::task`.
 - The handoff wait gets tests at the existing `didWork` seam: a start note alone does not end the
-  wait, a report note does, and a session with a turn does not.
+  wait, a report note does, a label change the scaffolder made does, and a session with a turn
+  does not.
 - The live path runs only in `test-integration-main` against real agents; the proof is a run that
   takes the retype path completing from the scaffolder to the merge. A fake split would only test
   the fake.
