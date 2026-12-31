@@ -22,6 +22,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - A task whose plan header lists an unmerged blocker stays at draft. The header key `blocked_by` takes a flat comma list of merge request numbers on one line (`blocked_by: 442,443`); when any listed blocker is open, closed without merging or unreadable, or the list or task plan cannot be read, an agent's move from `status::draft` to `status::ready` keeps the task at draft and posts one comment naming each unmerged blocker and its state. No person is asked, a retry with the same blockers and states posts no second comment, and a person's console approval skips the check.
 
+- A task waiting at `status::draft` for its blockers wakes its planner when the last of them merges. On a merge the relay scans the project's open draft task merge requests, reads each plan's `blocked_by` header from the merge request's own files and head, and wakes the planner of a task whose listed blockers have all merged, with a message naming the merged blocker. A remaining blocker that is open, closed without merging or unreadable leaves the task waiting, and a failed scan is logged without failing the merge.
+
 ### Fixed
 
 - `git_push_branch` keeps a merge of the target branch. It pushed the merged files as an ordinary commit, so the merge request went on showing a conflict that was already resolved. A merge that conflicts in a file the push does not name is refused with the file's name.
