@@ -22,6 +22,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- A failed pipeline whose jobs all passed is no longer treated as a CI failure. A reviewer or tester verdict posted as a commit status turns a green merge request pipeline `failed`; the relay no longer wakes an agent to fix it nor counts it toward the three-failure escalation, `mr_merge` accepts it, and the nightly `default-branch` report skips it when naming `last-red`. A pipeline with a failed job, or whose job list cannot be read, keeps its failed reading.
 - A merge no longer drops the image publish of the merge before it. A push to `main` cancelled the running `main` pipeline, and when it changed no image inputs itself, nothing published the images of the cancelled one until the next image change. A push to `main` now lets earlier pipelines finish, and an older pipeline that publishes last writes its commit tag only, so `latest` stays at the newest commit.
 - A push that changes a plan or spec file no longer copies the whole file into the merge request description. It updates the title only.
 - A green pipeline on a deploy-approved merge request wakes the role that may merge it: the janitor on a `kit::refactor`, the guardian on its `kit::spec` + `kit::protector` spec. The relay woke the developer for both; on a refactor `mr_merge` refuses the developer, so that session was wasted, and the merge request waited for a person when the janitor had already stopped.
