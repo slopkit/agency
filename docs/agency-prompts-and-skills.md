@@ -450,7 +450,7 @@ Conversation-scoped orchestrator across projects.
 | `executing-plans` | `obra/superpowers` | Developer, Operator |
 | `requesting-code-review` | `obra/superpowers` | Developer, Operator |
 | `browser-testing-with-devtools` | `addyosmani/agent-skills` | Tester, Operator |
-| `hunt` | `layers/hunt` (skill from `slopkit/skills`) | Tester |
+| `hunt` | `rig/layers/hunt` in `slopkit/hunt` (skill from `slopkit/skills`) | Tester |
 | `security-and-hardening` | `addyosmani/agent-skills` | Planner, Developer, Reviewer, Janitor, Operator |
 | `impeccable` | `pbakaus/impeccable` | Developer, Reviewer, Tester, Operator |
 | `research` | `mattpocock/skills` | Steward, Operator |

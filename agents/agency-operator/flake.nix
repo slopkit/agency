@@ -4,6 +4,9 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    memory.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=main&dir=rig/layers/memory";
+    memory-services.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=main&dir=rig/layers/memory-services";
+    ask.url = "git+https://gitlab.techtailors.net/slopkit/smartass?ref=main&dir=rig/layers/ask";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
   };
 
@@ -13,9 +16,9 @@
       kit,
       protector,
       ...
-    }:
+    }@inputs:
     import ../role-outputs.nix {
-      inherit nixpkgs kit;
+      inherit nixpkgs kit inputs;
       role = "operator";
       description = "Agency operator: chat-driven multi-repo orchestrator.";
       # `opencode` is the work service. There is no `flue` entry here, and the

@@ -4,6 +4,11 @@
   inputs = {
     push.url = "git+https://gitlab.techtailors.net/slopkit/push?ref=main";
     kit.url = "git+https://gitlab.techtailors.net/slopkit/rig?ref=main";
+    # Layers that live in their product's repository.
+    hunt.url = "git+https://gitlab.techtailors.net/slopkit/hunt?ref=main&dir=rig/layers/hunt";
+    memory.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=main&dir=rig/layers/memory";
+    memory-services.url = "git+https://gitlab.techtailors.net/slopkit/mem?ref=main&dir=rig/layers/memory-services";
+    ask.url = "git+https://gitlab.techtailors.net/slopkit/smartass?ref=main&dir=rig/layers/ask";
     protector.url = "git+https://gitlab.techtailors.net/slopkit/protector?ref=main";
     nixpkgs.follows = "kit/nixpkgs";
   };
@@ -15,6 +20,10 @@
       kit,
       nixpkgs,
       protector,
+      hunt,
+      memory,
+      memory-services,
+      ask,
     }:
     let
       inherit (nixpkgs) lib;
@@ -45,7 +54,15 @@
         role:
         (import (./agents + "/agency-${role}/flake.nix")).outputs {
           self = ./agents + "/agency-${role}";
-          inherit nixpkgs kit protector;
+          inherit
+            nixpkgs
+            kit
+            protector
+            hunt
+            memory
+            memory-services
+            ask
+            ;
         };
 
       layerModules = {
@@ -58,7 +75,6 @@
           gitlab
           opencode
           openrouter
-          hunt
           # What the images for Pile compose besides: they run without Flue and GitLab.
           deepseek
           pile
@@ -81,12 +97,13 @@
         operator-kit = import ./layers/operator-kit/default.nix;
         devenv = import ./layers/devenv/default.nix;
         protector = import ./layers/protector/default.nix { inherit protector; };
+        hunt = hunt.layer;
         # The mem service and `ask` wired into Flue (`memory`), and the bare
-        # services the operator composes (`memory-services`); rig pins mem.
-        memory = kit.layers.memory;
-        memory-services = kit.layers.memory-services;
+        # services the operator composes (`memory-services`).
+        memory = memory.layer;
+        memory-services = memory-services.layer;
         # Questions about the products' docs (slopkit/smartass).
-        ask = kit.layers.ask;
+        ask = ask.layer;
         writing = import ./layers/writing/default.nix;
         quickpage = import ./layers/quickpage/default.nix;
         slopkit-feedback = import ./layers/slopkit-feedback/default.nix;
@@ -167,7 +184,6 @@
             "agent-browser"
             "gitlab"
             "opencode"
-            "hunt"
             "deepseek"
             "pile"
             "shell"
@@ -578,7 +594,7 @@
               }
               ''
                 set -euo pipefail
-                # Every Flue role runs rig's memory layer next to Flue — the mem
+                # Every Flue role runs mem's memory layer next to Flue — the mem
                 # service and `ask` — and Flue's env points at both; the session's
                 # backend decides what they serve.
                 for role in "$developer" "$steward"; do
@@ -591,6 +607,7 @@
                   jq -e '.services.flue.env.MEM_ASK_MCP_URL == "http://127.0.0.1:7343/mcp"' "$role/services.json" >/dev/null
                   jq -e '.services.ask.command == ["ask-service"]' "$role/services.json" >/dev/null
                   jq -e '.services.ask.env.ASK_LISTEN == "127.0.0.1:7344"' "$role/services.json" >/dev/null
+                  jq -e '.services.ask.env.SMARTASS_CORPORA | split(" ") | map(split("=")[0]) == ["mem", "pot", "rig"]' "$role/services.json" >/dev/null
                   jq -e '.services.flue.env.ASK_MCP_URL == "http://127.0.0.1:7344/mcp"' "$role/services.json" >/dev/null
                   jq -e '.services.flue.env.FLUE_RUN_COST_LIMIT_USD == "1"' "$role/services.json" >/dev/null
                   # The tool list follows the session's memory system (memoryLayerFromEnv).
