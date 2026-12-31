@@ -1,6 +1,6 @@
 # The layers that Agency's images for Pile compose. Each image takes its own
 # from here; what it does not compose is not built.
-{ kit }:
+{ kit, inputs }:
 let
   fetchedSkills = import ../layers/fetched-skills/default.nix;
 in
@@ -8,11 +8,11 @@ in
   inherit (kit.layers)
     agent-browser
     deepseek
-    hunt
     opencode
     pile
     shell
     ;
+  hunt = inputs.hunt.layer;
   inherit (fetchedSkills) impeccable osmani-browser osmani-security;
   chromium = import ../layers/chromium/default.nix;
   devenv = import ../layers/devenv/default.nix;

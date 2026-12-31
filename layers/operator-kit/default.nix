@@ -67,6 +67,9 @@ in
   description = "Operator toolkit: GitLab host/token, DeepSeek model, shell tools. No Flue, no MCP.";
   compose = [ layers.git ];
 
+  # How this layer's tools look on a session page.
+  chatModules = [ ../../src/chat/cards.tsx ];
+
   secrets = {
     GITLAB_TOKEN = {
       description = "GitLab PAT for the operator (KIT_TOKEN_OPERATOR)";

@@ -236,6 +236,17 @@ echo "update workspace and agent flake inputs"
 bounded "$UPDATE_BUDGET" "workspace update (kit input)" "" \
   ./rig workspace update --input kit --ref "$KIT_FLAKE"
 
+# The layers that live in their product's repository, at that repository's main,
+# as the kit's are. Only for a publish: the dry run builds the locked ones, so a
+# merge request does not go red for a commit in a product. Together they get half
+# an update's budget, which keeps every call and one repair inside the job's 2h.
+if [[ -z "$DRY" ]]; then
+  for input in hunt memory memory-services ask; do
+    bounded "$((UPDATE_BUDGET / 8))" "workspace update ($input input)" "" \
+      ./rig workspace update --input "$input"
+  done
+fi
+
 # Node answers the dry run's failure decision and, in a publish, the tag
 # read-back. It comes from the flake-locked nixpkgs the shell-executor jobs use,
 # and it is never a gate on writing: when no Node can be resolved the dry run
