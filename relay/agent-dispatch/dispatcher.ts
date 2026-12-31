@@ -4,6 +4,7 @@
  * action returns null with no side effect.
  */
 import type { ForgeEvent } from "../../src/forge/events.ts";
+import { dispatchAgentWork } from "../dispatch.ts";
 import type { AgentHandleResult } from "../webhook.ts";
 import { handleCiEvent } from "./ci.ts";
 import { handleCloseEvent } from "./close.ts";
@@ -90,13 +91,20 @@ export async function dispatchAgentEvent(
     if (event.action === "merge") {
       return await handleMergeEvent(event, {
         projectId: input.projectId,
+        ...(input.projectPath ? { projectPath: input.projectPath } : {}),
         apiToken: input.apiToken,
         dispatchDeps: input.dispatchDeps,
         readMr: input.readMr,
+        listDraftTasks: input.listDraftTasks,
+        listChangeFiles: input.listChangeFiles,
+        readFileAtRef: input.readFileAtRef,
         writeMrLabels: input.writeMrLabels,
         closeIssueLane: input.closeIssueLane,
         env: input.env,
         run,
+        // Raw delivery: a dependency wake carries the dependent task's own
+        // context, never the merge event's subscription line or state stamp.
+        deliver: input.dispatch ?? dispatchAgentWork,
       });
     }
     // An unhandled action (approved, assigned, review_requested, ...) still

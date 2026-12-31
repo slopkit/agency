@@ -1,4 +1,7 @@
-import type { RedrivePreflight } from "../agent-ci/preflight.ts";
+import type {
+  DependencyWake,
+  RedrivePreflight,
+} from "../agent-ci/preflight.ts";
 import type { LaneLabelEvent } from "../integration/unstarted-lanes.ts";
 import type { KitRole } from "../roles.ts";
 import type { IssueLaneOutcome } from "./forge-lane.ts";
@@ -38,6 +41,15 @@ export type AgentWork = {
    * and the dispatch log must name which explicit request unlocked the run.
    */
   redrive?: RedrivePreflight;
+  /**
+   * A dependency wake: a listed blocker merged, or closed without merging.
+   *
+   * Like `redrive` it unlocks the preflight latch with its own log name and
+   * prompt wording, but it names the blocker event that sent it so the prompt
+   * never tells the planner a person wrote or that a close means the task is
+   * unblocked.
+   */
+  dependencyWake?: DependencyWake;
   /**
    * The event that sent this wake did not show an open MR: a mention on a
    * merged or closed one, or a payload that names no state.
@@ -150,3 +162,42 @@ export type MarkColdStartHintFn = (
 export type LabelWakeGate = {
   admit(change: string, labels: readonly string[]): boolean;
 };
+
+/**
+ * One waiting draft task a dependency scan may wake.
+ *
+ * The listing seam returns these rather than a full forge change so the scan
+ * and its direct cases share one narrow shape; the relay wiring maps its
+ * forge's change onto it.
+ */
+export type DependencyCandidate = {
+  iid: number;
+  id: number;
+  title: string;
+  url?: string;
+  labels: string[];
+  /** The candidate's head commit; the plan is read at this or the branch. */
+  headSha?: string;
+  sourceBranch?: string;
+};
+
+/** Open `kit::task` merge requests carrying `status::draft`, in one project. */
+export type ListDraftTasksFn = (opts: {
+  projectId: string;
+  token: string;
+}) => Promise<DependencyCandidate[]>;
+
+/** The repository paths a merge request changes, for locating its task plan. */
+export type ListChangeFilesFn = (opts: {
+  projectId: string;
+  mrIid: number;
+  token: string;
+}) => Promise<string[]>;
+
+/** One file's text at a ref, or null when it does not exist there. */
+export type ReadFileAtRefFn = (opts: {
+  projectId: string;
+  path: string;
+  ref: string;
+  token: string;
+}) => Promise<string | null>;
