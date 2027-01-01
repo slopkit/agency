@@ -25,7 +25,12 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorMessage } from "../src/errors.ts";
-import { LABEL_CATALOG, STATUS, isStatusLabel } from "../src/gitlab/labels.ts";
+import {
+  KIT,
+  LABEL_CATALOG,
+  STATUS,
+  isStatusLabel,
+} from "../src/gitlab/labels.ts";
 import {
   isTransientGitLabError,
   isTransientHttpStatus,
@@ -44,6 +49,8 @@ import {
   type BranchLookupAnswer,
   commitFromAgentRole,
   createOnceBranchIsSeen,
+  deliveryShape,
+  deliveryShapeLogLine,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentReportNote,
@@ -53,10 +60,14 @@ import {
   pickNamespace,
   pollUntil,
   PollFinding,
+  scaffolderHandedOff,
+  settleDelivery,
   type CommitLike,
+  type HandoffSnapshot,
   type LabelEventLike,
   type NoteLike,
   type QuestionFinding,
+  type SettledDelivery,
 } from "../src/integration/workflow-wait.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -262,10 +273,10 @@ async function waitForBranchVisible(
 async function createMergeRequest(
   projectId: number,
   body: Record<string, unknown>,
-): Promise<{ id: number; iid: number; web_url: string }> {
+): Promise<ListedMr> {
   return await createOnceBranchIsSeen(
     () =>
-      apiJson(`/projects/${projectId}/merge_requests`, {
+      apiJson<ListedMr>(`/projects/${projectId}/merge_requests`, {
         method: "POST",
         body: JSON.stringify(body),
       }),
@@ -606,45 +617,187 @@ async function agentDidWork(
   return didWork({ note, commit, session: probe.session });
 }
 
+/**
+ * Wait options shared by the per-role waits: dump the relay's events at the
+ * deadline, and re-send the label update after an outage or a long silence in
+ * case the webhook that should have woken the role was lost.
+ */
+function roleWaitOptions(
+  projectId: number,
+  mrIid: number,
+  role: string,
+  waitingFor: string,
+): WaitOptions {
+  let lastKickAt = Date.now();
+  let sawTransient = false;
+  return {
+    onTimeout: () => dumpRelayEvents(projectId),
+    onTransientError: () => {
+      sawTransient = true;
+    },
+    // After an outage the webhook may already be lost (the relay acks
+    // before dispatch), so resend the label update. Without an outage,
+    // wait longer to avoid prompting a working agent twice.
+    onTick: async () => {
+      const waitMs = sawTransient ? AGENT_KICK_MS : AGENT_KICK_FALLBACK_MS;
+      if (Date.now() - lastKickAt < waitMs) return;
+      lastKickAt = Date.now();
+      sawTransient = false;
+      console.log(
+        `  re-kicking label dispatch for bot-${role} on !${mrIid} ` +
+          `(no ${waitingFor} yet)`,
+      );
+      try {
+        await kickKitStatusDispatch(projectId, mrIid);
+      } catch (error) {
+        const message = errorMessage(error);
+        console.log(`  re-kick failed: ${message.slice(0, 160)}`);
+      }
+    },
+  };
+}
+
 async function waitForAgent(
   projectId: number,
   mrIid: number,
   role: string,
   mrId: number,
 ): Promise<void> {
-  let lastKickAt = Date.now();
-  let sawTransient = false;
   await waitFor(
     `bot-${role} on !${mrIid}`,
     async () => (await agentDidWork(projectId, mrIid, role, mrId)) ? true : null,
     AGENT_WAIT_MS,
-    {
-      onTimeout: () => dumpRelayEvents(projectId),
-      onTransientError: () => {
-        sawTransient = true;
-      },
-      // After an outage the webhook may already be lost (the relay acks
-      // before dispatch), so resend the label update. Without an outage,
-      // wait longer to avoid prompting a working agent twice.
-      onTick: async () => {
-        const waitMs = sawTransient ? AGENT_KICK_MS : AGENT_KICK_FALLBACK_MS;
-        if (Date.now() - lastKickAt < waitMs) return;
-        lastKickAt = Date.now();
-        sawTransient = false;
-        console.log(
-          `  re-kicking label dispatch for bot-${role} on !${mrIid} ` +
-            "(no agent work yet)",
-        );
-        try {
-          await kickKitStatusDispatch(projectId, mrIid);
-        } catch (error) {
-          const message = errorMessage(error);
-          console.log(`  re-kick failed: ${message.slice(0, 160)}`);
-        }
-      },
-    },
+    roleWaitOptions(projectId, mrIid, role, "agent work"),
   );
   await recordRigSessionIfConfigured(projectId, mrIid, role, mrId);
+}
+
+/**
+ * Wait for the scaffolder's handoff on a draft spec.
+ *
+ * A session with turns, a commit, or a start note all appear before the
+ * scaffolder has decided the spec's shape; approving on any of them merged a
+ * merge request the scaffolder then retyped (project 1160). Only its report
+ * note or a label change under its own identity ends the wait. A failed
+ * label-event read is logged and yields no evidence, so the wait continues.
+ */
+async function waitForScaffolderHandoff(
+  projectId: number,
+  mrIid: number,
+  mrId: number,
+): Promise<void> {
+  let snapshot: HandoffSnapshot | null = null;
+  await waitFor(
+    `bot-scaffolder handoff on !${mrIid}`,
+    async () => {
+      const notes = await apiJson<NoteLike[]>(
+        `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=100&sort=desc`,
+      );
+      const labelEvents = await readLabelEvents(projectId, mrIid);
+      if (snapshot === null) {
+        // The first answer is the baseline: history already on the merge
+        // request predates this wait.
+        if (labelEvents === null) return null;
+        snapshot = {
+          noteId: notes.reduce((max, note) => Math.max(max, note.id ?? 0), 0),
+          labelEventCount: labelEvents.length,
+        };
+        return null;
+      }
+      return scaffolderHandedOff(notes, labelEvents, snapshot) ? true : null;
+    },
+    AGENT_WAIT_MS,
+    roleWaitOptions(projectId, mrIid, "scaffolder", "handoff"),
+  );
+  await recordRigSessionIfConfigured(projectId, mrIid, "scaffolder", mrId);
+}
+
+/** Time a retype's kind label gets to land after the handoff note. */
+const SHAPE_GRACE_MS = 30_000;
+
+/**
+ * Wait for the handoff merge request's delivery shape to settle.
+ *
+ * The labels are read after the handoff, so a retype's kind label is normally
+ * already there. A merge request still on `kit::spec` waits a bounded grace
+ * for the kind label to trail in before it is taken as the split path, which
+ * approves, merges and waits for the child as before because the scaffolder
+ * opens split children only after the spec merges.
+ */
+async function waitForDeliveryShape(
+  projectId: number,
+  mrIid: number,
+): Promise<SettledDelivery> {
+  let lastLabels: string[] = [];
+  let specSeenAt: number | null = null;
+  try {
+    return await waitFor(
+      `delivery shape of !${mrIid}`,
+      async () => {
+        const mr = await apiJson<ListedMr>(
+          `/projects/${projectId}/merge_requests/${mrIid}`,
+        );
+        lastLabels = mr.labels ?? [];
+        const shape = deliveryShape(lastLabels);
+        if (shape?.kind === "split") specSeenAt ??= Date.now();
+        return settleDelivery(shape, {
+          splitChild: shape?.kind === "split"
+            ? pickSplitChildMr(await listOpenedMrs(projectId), mrIid)
+            : null,
+          specWaitMs: specSeenAt === null ? 0 : Date.now() - specSeenAt,
+          graceMs: SHAPE_GRACE_MS,
+        });
+      },
+      AGENT_WAIT_MS,
+      { onTimeout: () => dumpRelayEvents(projectId) },
+    );
+  } catch (error) {
+    throw new Error(
+      `${errorMessage(error)} (last labels: ${
+        lastLabels.join(",") || "(none)"
+      })`,
+    );
+  }
+}
+
+/**
+ * The epic stage, shared by a split epic merge request and a spec the
+ * scaffolder retyped to `kit::epic`: planner works the epic, the suite
+ * approves and merges it, then the task merge request the epic split opened is
+ * the one the task stage follows.
+ */
+async function epicStage(
+  projectId: number,
+  epicMr: ListedMr,
+): Promise<ListedMr> {
+  console.log(`\n[8-epic] Waiting for bot-planner on epic !${epicMr.iid}, then merge…`);
+  await waitForAgent(projectId, epicMr.iid, "planner", epicMr.id);
+  record("bot-planner worked on epic", true);
+  const epicLabels = await approveToReady(projectId, epicMr.iid);
+  record(
+    "Epic MR approved to status::ready",
+    epicLabels.includes(STATUS.ready),
+    epicLabels.join(","),
+  );
+  await mergeMr(projectId, epicMr.iid);
+  record("Epic MR merged", true);
+  const taskMr = await waitFor(
+    "task MR after epic split",
+    async () => {
+      const mrs = await listOpenedMrs(projectId);
+      return mrs.find(
+        (mr) => mr.iid !== epicMr.iid && mr.labels.includes(KIT.task),
+      ) ?? null;
+    },
+    AGENT_WAIT_MS,
+    { onTimeout: () => dumpRelayEvents(projectId) },
+  );
+  record(
+    "Scaffolder/planner opened kit::task after epic",
+    true,
+    `!${taskMr.iid}`,
+  );
+  return taskMr;
 }
 
 /**
@@ -1208,67 +1361,63 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
     console.log("  kicking label dispatch (spec MR is test-opened)…");
     await kickKitStatusDispatch(projectId, specMr.iid);
 
-    console.log("\n[7] Waiting for bot-scaffolder on the draft spec…");
-    await waitForAgent(projectId, specMr.iid, "scaffolder", specMr.id);
-    record("bot-scaffolder worked on draft spec", true);
+    console.log("\n[7] Waiting for the scaffolder's handoff on the draft spec…");
+    await waitForScaffolderHandoff(projectId, specMr.iid, specMr.id);
+    record("bot-scaffolder handed off the draft spec", true);
 
-    console.log("\n[7c] Approving kit::spec plan → status::ready…");
-    const specLabels = await approveToReady(projectId, specMr.iid);
-    record(
-      "Spec MR approved to status::ready",
-      specLabels.includes(STATUS.ready) && !specLabels.includes(STATUS.draft),
-      specLabels.join(","),
+    console.log("\n[7b] Settling the delivery shape after the handoff…");
+    const shape = await waitForDeliveryShape(projectId, specMr.iid);
+    console.log(
+      `  ${
+        deliveryShapeLogLine(
+          shape,
+          shape.kind === "split" && shape.child
+            ? shape.child.iid
+            : specMr.iid,
+        )
+      }`,
     );
 
-    console.log("\n[7d] Merging spec MR…");
-    await mergeMr(projectId, specMr.iid);
-    record("Spec MR merged", true);
-
-    console.log("\n[8] Waiting for scaffolder to open a split MR…");
-    const split = await waitFor(
-      "scaffolder split MR",
-      async () => {
-        return pickSplitChildMr(await listOpenedMrs(projectId), specMr.iid);
-      },
-      AGENT_WAIT_MS,
-      { onTimeout: () => dumpRelayEvents(projectId) },
-    );
-    record(
-      "Scaffolder opened kit::task or kit::epic (test did not create it)",
-      true,
-      `!${split.iid} ${(split.labels || []).join(",")}`,
-    );
-    console.log(`  !${split.iid} ${split.web_url ?? ""} ${split.title ?? ""}`);
-    // Agent-opened: the relay dispatched the lane role on `open` (no kick).
-
-    let taskMr = split;
-    if (split.labels.includes("kit::epic") && !split.labels.includes("kit::task")) {
-      console.log("\n[8-epic] Waiting for bot-planner on epic, then merge…");
-      await waitForAgent(projectId, split.iid, "planner", split.id);
-      record("bot-planner worked on epic", true);
-      const epicLabels = await approveToReady(projectId, split.iid);
+    let taskMr: ListedMr;
+    if (shape.kind === "task") {
+      // Retyped in place: this MR is the task MR; no spec merge, no child.
+      taskMr = specMr;
+    } else if (shape.kind === "epic") {
+      // Retyped in place: this MR is the epic MR; no spec merge before it.
+      taskMr = await epicStage(projectId, specMr);
+    } else {
+      console.log("\n[7c] Approving kit::spec plan → status::ready…");
+      const specLabels = await approveToReady(projectId, specMr.iid);
       record(
-        "Epic MR approved to status::ready",
-        epicLabels.includes(STATUS.ready),
-        epicLabels.join(","),
+        "Spec MR approved to status::ready",
+        specLabels.includes(STATUS.ready) && !specLabels.includes(STATUS.draft),
+        specLabels.join(","),
       );
-      await mergeMr(projectId, split.iid);
-      record("Epic MR merged", true);
-      taskMr = await waitFor(
-        "task MR after epic split",
+
+      console.log("\n[7d] Merging spec MR…");
+      await mergeMr(projectId, specMr.iid);
+      record("Spec MR merged", true);
+
+      console.log("\n[8] Waiting for the scaffolder's split MR…");
+      const split = await waitFor(
+        "scaffolder split MR",
         async () => {
-          const mrs = await listOpenedMrs(projectId);
-          return mrs.find((mr) => mr.labels.includes("kit::task")) ?? null;
+          return pickSplitChildMr(await listOpenedMrs(projectId), specMr.iid);
         },
         AGENT_WAIT_MS,
         { onTimeout: () => dumpRelayEvents(projectId) },
       );
       record(
-        "Scaffolder/planner opened kit::task after epic",
+        "Scaffolder opened kit::task or kit::epic (test did not create it)",
         true,
-        `!${taskMr.iid}`,
+        `!${split.iid} ${(split.labels || []).join(",")}`,
       );
-      // Agent-opened: the relay dispatched the planner on `open` (no kick).
+      console.log(`  !${split.iid} ${split.web_url ?? ""} ${split.title ?? ""}`);
+      // Agent-opened: the relay dispatched the lane role on `open` (no kick).
+
+      taskMr = deliveryShape(split.labels)?.kind === "epic"
+        ? await epicStage(projectId, split)
+        : split;
     }
 
     console.log("\n[8b] Waiting for bot-planner on the draft task…");

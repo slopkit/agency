@@ -5,11 +5,14 @@ import {
   branchWaitDecision,
   commitFromAgentRole,
   createOnceBranchIsSeen,
+  deliveryShape,
+  deliveryShapeLogLine,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentNote,
   isAgentReportNote,
   isSplitChildMr,
+  labelEventFromAgentRole,
   labelsIncludeAny,
   missingNamespaceMessage,
   noteAfter,
@@ -17,6 +20,8 @@ import {
   pickSplitChildMr,
   pollUntil,
   PollFinding,
+  scaffolderHandedOff,
+  settleDelivery,
 } from "./workflow-wait.ts";
 
 describe("agentUsernameForRole", () => {
@@ -108,6 +113,237 @@ describe("pickSplitChildMr", () => {
     expect(
       pickSplitChildMr([{ iid: 2, labels: ["kit::spec"] }], 2),
     ).toBeNull();
+  });
+});
+
+describe("deliveryShape", () => {
+  it("takes a retyped task even when kit::spec is still carried", () => {
+    expect(deliveryShape(["kit::task", "status::draft"])).toEqual({
+      kind: "task",
+    });
+    expect(deliveryShape(["kit::spec", "kit::task", "status::draft"])).toEqual(
+      { kind: "task" },
+    );
+  });
+
+  it("takes a retyped epic even when kit::spec is still carried", () => {
+    expect(deliveryShape(["kit::epic", "status::draft"])).toEqual({
+      kind: "epic",
+    });
+    expect(deliveryShape(["kit::spec", "kit::epic", "status::draft"])).toEqual(
+      { kind: "epic" },
+    );
+  });
+
+  it("keeps the split path for a merge request that still carries kit::spec", () => {
+    expect(deliveryShape(["kit::spec", "status::draft"])).toEqual({
+      kind: "split",
+    });
+  });
+
+  it("prefers a task when both work-item kinds are carried", () => {
+    expect(deliveryShape(["kit::spec", "kit::epic", "kit::task"])).toEqual({
+      kind: "task",
+    });
+  });
+
+  it("names no shape when no kit kind is carried", () => {
+    expect(deliveryShape(["status::draft"])).toBeNull();
+    expect(deliveryShape([])).toBeNull();
+  });
+});
+
+describe("settleDelivery", () => {
+  const child = { iid: 6, labels: ["kit::task", "status::draft"] };
+  const graceMs = 30_000;
+
+  it("gives a spec a bounded grace for a retype label before the split path", () => {
+    expect(
+      settleDelivery(deliveryShape(["kit::spec"]), {
+        splitChild: null,
+        specWaitMs: graceMs - 1,
+        graceMs,
+      }),
+    ).toBeNull();
+  });
+
+  it("falls back to the split path once the grace is spent with no retype label", () => {
+    expect(
+      settleDelivery(deliveryShape(["kit::spec"]), {
+        splitChild: null,
+        specWaitMs: graceMs,
+        graceMs,
+      }),
+    ).toEqual({ kind: "split", child: null });
+  });
+
+  it("settles a spec with an already opened split child at once", () => {
+    expect(
+      settleDelivery(deliveryShape(["kit::spec"]), {
+        splitChild: child,
+        specWaitMs: 0,
+        graceMs,
+      }),
+    ).toEqual({ kind: "split", child });
+  });
+
+  it("settles a retyped task or epic without any child or grace", () => {
+    expect(
+      settleDelivery(deliveryShape(["kit::spec", "kit::task"]), {
+        splitChild: null,
+        specWaitMs: 0,
+        graceMs,
+      }),
+    ).toEqual({ kind: "task" });
+    expect(
+      settleDelivery(deliveryShape(["kit::spec", "kit::epic"]), {
+        splitChild: null,
+        specWaitMs: 0,
+        graceMs,
+      }),
+    ).toEqual({ kind: "epic" });
+  });
+
+  it("never settles a merge request carrying no kit kind", () => {
+    expect(
+      settleDelivery(deliveryShape(["status::draft"]), {
+        splitChild: child,
+        specWaitMs: graceMs,
+        graceMs,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("deliveryShapeLogLine", () => {
+  it("names the retyped shape and the merge request it continues on", () => {
+    expect(deliveryShapeLogLine({ kind: "task" }, 5)).toBe(
+      "delivery shape: retyped kit::task; continuing on !5",
+    );
+    expect(deliveryShapeLogLine({ kind: "epic" }, 5)).toBe(
+      "delivery shape: retyped kit::epic; continuing on !5",
+    );
+  });
+
+  it("names a split and the child it continues on", () => {
+    expect(deliveryShapeLogLine({ kind: "split" }, 6)).toBe(
+      "delivery shape: split; continuing on !6",
+    );
+  });
+});
+
+describe("labelEventFromAgentRole", () => {
+  it("matches only the role's own bot identity", () => {
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "bot-scaffolder" } },
+        "scaffolder",
+      ),
+    ).toBe(true);
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "slopkit-integration" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "bot-planner" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+    expect(labelEventFromAgentRole({ user: null }, "scaffolder")).toBe(false);
+  });
+});
+
+describe("scaffolderHandedOff", () => {
+  const snapshot = { noteId: 10, labelEventCount: 1 };
+  const startNote = {
+    id: 11,
+    system: false,
+    author: { username: "bot-scaffolder" },
+    body: "Retyping the spec.\n\n<!-- kit:start-note -->",
+  };
+  const reportNote = {
+    id: 12,
+    system: false,
+    author: { username: "bot-scaffolder" },
+    body: "Downgraded this spec to kit::task in place.",
+  };
+  const oldLabelEvent = {
+    action: "add",
+    label: { name: "status::draft" },
+    user: { username: "slopkit-integration" },
+  };
+  const scaffolderLabelEvent = {
+    action: "add",
+    label: { name: "kit::task" },
+    user: { username: "bot-scaffolder" },
+  };
+  const suiteLabelEvent = {
+    action: "add",
+    label: { name: "status::draft" },
+    user: { username: "slopkit-integration" },
+  };
+
+  it("does not end on a start note alone", () => {
+    expect(scaffolderHandedOff([startNote], [oldLabelEvent], snapshot))
+      .toBe(false);
+  });
+
+  it("ends on a report note newer than the snapshot", () => {
+    expect(
+      scaffolderHandedOff([startNote, reportNote], [oldLabelEvent], snapshot),
+    ).toBe(true);
+  });
+
+  it("ignores a report note from before the wait began", () => {
+    expect(
+      scaffolderHandedOff([{ ...reportNote, id: 10 }], [oldLabelEvent], snapshot),
+    ).toBe(false);
+  });
+
+  it("ends on a label change the scaffolder made after the snapshot", () => {
+    expect(
+      scaffolderHandedOff([startNote], [oldLabelEvent, scaffolderLabelEvent], snapshot),
+    ).toBe(true);
+  });
+
+  it("ignores a label change that was already in the history at wait entry", () => {
+    expect(scaffolderHandedOff([startNote], [scaffolderLabelEvent], snapshot))
+      .toBe(false);
+  });
+
+  it("ignores a label change by another identity, including the suite's re-kick", () => {
+    expect(
+      scaffolderHandedOff([], [oldLabelEvent, suiteLabelEvent], snapshot),
+    ).toBe(false);
+    expect(
+      scaffolderHandedOff([], [
+        oldLabelEvent,
+        {
+          action: "remove",
+          label: { name: "status::draft" },
+          user: { username: "bot-planner" },
+        },
+      ], snapshot),
+    ).toBe(false);
+  });
+
+  it("leaves the wait running when the label-event read failed", () => {
+    expect(scaffolderHandedOff([startNote], null, snapshot)).toBe(false);
+    expect(scaffolderHandedOff([], null, snapshot)).toBe(false);
+  });
+
+  it("does not count another role's report note", () => {
+    expect(
+      scaffolderHandedOff([{
+        id: 12,
+        system: false,
+        author: { username: "bot-planner" },
+        body: "Planned.",
+      }], [oldLabelEvent], snapshot),
+    ).toBe(false);
   });
 });
 
