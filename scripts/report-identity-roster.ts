@@ -31,6 +31,7 @@ import { AGENT_IDENTITIES, type AgentIdentity } from "../src/agents/identities.t
 import { errorMessage } from "../src/errors.ts";
 import { GitLabClient } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
+import { createReportReadRetry } from "../src/gitlab/report-read.ts";
 import {
   accessGet,
   findUserId,
@@ -317,6 +318,9 @@ export type RunOptions = {
   now?: Date;
   log?: (...args: unknown[]) => void;
   logError?: (...args: unknown[]) => void;
+  /** Injectable wait and jitter for the read retry, for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 };
 
 export async function main({
@@ -326,6 +330,8 @@ export async function main({
   now = new Date(),
   log = console.log,
   logError = console.error,
+  sleep,
+  random,
 }: RunOptions): Promise<number> {
   const apiUrl = gitlabApiUrl(env, "pipeline");
   const token = gitlabToken(env);
@@ -345,7 +351,12 @@ export async function main({
   }
 
   const fetchFn = fetchImpl ?? fetch;
-  const call: AccessCall = { apiUrl, token, fetchFn };
+  const retry = createReportReadRetry({
+    log: (line) => log(line),
+    ...(sleep ? { sleep } : {}),
+    ...(random ? { random } : {}),
+  });
+  const call: AccessCall = { apiUrl, token, fetchFn, retry };
   let grades: RoleGrade[];
   try {
     grades = await readRoster(call, group);
@@ -360,7 +371,13 @@ export async function main({
     `identity-roster: group=${group} roles=${grades.length} findings=${findings.length}`,
   );
 
-  const client = new GitLabClient({ apiUrl, projectId: project, token, fetchFn });
+  const client = new GitLabClient({
+    apiUrl,
+    projectId: project,
+    token,
+    fetchFn,
+    retry,
+  });
   const result = await syncRosterIssue({
     listOpenIssues: () => client.listOpenIssuesByLabels([ROSTER_LABEL]),
     ensureLabel: () =>

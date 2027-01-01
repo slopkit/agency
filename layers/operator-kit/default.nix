@@ -309,6 +309,7 @@ in
   files.".opencode/kit/gitlab/mr-context-rows.ts".source = ../../src/gitlab/mr-context-rows.ts;
   files.".opencode/kit/gitlab/mr-context.ts".source = ../../src/gitlab/mr-context.ts;
   files.".opencode/kit/gitlab/mr-history.ts".source = ../../src/gitlab/mr-history.ts;
+  files.".opencode/kit/gitlab/report-read.ts".source = ../../src/gitlab/report-read.ts;
   files.".opencode/kit/gitlab/retry.ts".source = ../../src/gitlab/retry.ts;
   files.".opencode/kit/gitlab/start-note.ts".source = ../../src/gitlab/start-note.ts;
   files.".opencode/kit/gitlab/status-machine.ts".source = ../../src/gitlab/status-machine.ts;

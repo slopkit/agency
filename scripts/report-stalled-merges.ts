@@ -53,6 +53,7 @@
 import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { GitLabClient, type GitLabMr } from "../src/gitlab/client.ts";
+import { createReportReadRetry } from "../src/gitlab/report-read.ts";
 import {
   APPROVAL_LABELS,
   type ApprovedMr,
@@ -104,6 +105,9 @@ export type RunOptions = {
   fetchImpl?: typeof fetch;
   log?: (...args: unknown[]) => void;
   logError?: (...args: unknown[]) => void;
+  /** Injectable wait and jitter for the read retry, for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 };
 
 /** One merge request's label events, or null after logging why it could not be read. */
@@ -421,6 +425,8 @@ export async function main({
   fetchImpl,
   log = console.log,
   logError = console.error,
+  sleep,
+  random,
 }: RunOptions): Promise<number> {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback.
@@ -455,11 +461,17 @@ export async function main({
     return 1;
   }
 
+  const retry = createReportReadRetry({
+    log: (line) => log(line),
+    ...(sleep ? { sleep } : {}),
+    ...(random ? { random } : {}),
+  });
   const client = new GitLabClient({
     apiUrl: api,
     projectId: project,
     token,
     ...(fetchImpl ? { fetchFn: fetchImpl } : {}),
+    retry,
   });
 
   // Read the tracker first: the counts need the timestamp of the last scan that

@@ -34,6 +34,7 @@ import { GitLabClient, type GitLabNote } from "../src/gitlab/client.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { splitGroupProjects } from "../src/gitlab/group-projects.ts";
 import { gitlabPages, type GitLabApiCall } from "../src/gitlab/http.ts";
+import { createReportReadRetry } from "../src/gitlab/report-read.ts";
 import {
   redriveEndpoint,
   requestRedrive,
@@ -373,6 +374,7 @@ async function redriveRefused(
         projectId: entry.projectId,
         token: api.token,
         fetchFn: api.fetchFn,
+        ...(api.retry ? { retry: api.retry } : {}),
       });
       clients.set(entry.projectId, client);
     }
@@ -415,6 +417,9 @@ export async function main(opts: {
   now?: Date;
   log?: (line: string) => void;
   logError?: (line: string) => void;
+  /** Injectable wait and jitter for the read retry, for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 }): Promise<number> {
   const log = opts.log ?? console.log;
   const logError = opts.logError ?? console.error;
@@ -432,10 +437,16 @@ export async function main(opts: {
   }
   const now = opts.now ?? new Date();
   const since = new Date(now.getTime() - hours * 3_600_000);
+  const retry = createReportReadRetry({
+    log: (line) => log(line),
+    ...(opts.sleep ? { sleep: opts.sleep } : {}),
+    ...(opts.random ? { random: opts.random } : {}),
+  });
   const api: GitLabApiCall = {
     apiUrl: gitlabApiUrl(opts.env, "pipeline"),
     token,
     fetchFn: opts.fetchImpl,
+    retry,
   };
 
   const listing = await listProjects(api, group);

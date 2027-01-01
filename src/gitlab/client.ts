@@ -1,12 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import {
+  attemptsSuffix,
   GitLabRequestError,
   gitlabFetch,
   gitlabPages,
   gitlabRequest,
+  responseAttempts,
   type GitLabCall,
 } from "./http.ts";
+import { type ReportReadRetry, scrubToken } from "./report-read.ts";
 import type { LabelEvent } from "./mr-history.ts";
 import {
   readMrContext,
@@ -43,6 +46,11 @@ export type GitLabClientConfig = {
   authScheme?: "private-token" | "bearer";
   /** Inject a fake/retrying fetch in tests or callers. */
   fetchFn?: typeof fetch;
+  /**
+   * Retry policy for a nightly report's reads; absent means one attempt. Only
+   * GET requests use it, so a write is never attempted twice.
+   */
+  retry?: ReportReadRetry;
 };
 
 export type GitLabMr = {
@@ -244,6 +252,7 @@ export class GitLabClient {
       token: this.config.token,
       authScheme: this.config.authScheme ?? "private-token",
       fetchFn: this.fetchFn,
+      ...(this.config.retry ? { retry: this.config.retry } : {}),
     };
   }
 
@@ -334,6 +343,7 @@ export class GitLabClient {
       mrIid,
       fetchFn: this.fetchFn,
       ...(patience ? { patience } : {}),
+      ...(this.config.retry ? { retry: this.config.retry } : {}),
     });
   }
 
@@ -481,8 +491,11 @@ export class GitLabClient {
         ),
       });
       if (!res.ok) {
+        const text = scrubToken(await res.text(), this.config.token);
         throw new Error(
-          `list notes on !${mrIid}: ${res.status} ${await res.text()}`,
+          `list notes on !${mrIid}: ${res.status} ${text}${
+            attemptsSuffix(responseAttempts(res))
+          }`,
         );
       }
       let reachedOlder = false;
