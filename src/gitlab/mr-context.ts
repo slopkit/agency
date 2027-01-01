@@ -22,6 +22,7 @@ import {
 } from "./http.ts";
 import type { RetryOptions } from "./retry.ts";
 import { withRetry } from "./retry.ts";
+import type { ReportReadRetry } from "./report-read.ts";
 import {
   mapCommits,
   mapDiscussionNotes,
@@ -60,6 +61,8 @@ export type MrContextReaderConfig = {
   timeoutMs?: number;
   /** Absent means a single attempt. */
   patience?: MrContextPatience;
+  /** The nightly report read retry, when this read is a report's. */
+  retry?: ReportReadRetry;
 };
 
 /** The four reads together, in the shapes the decision consumes. */
@@ -98,6 +101,7 @@ function callOf(config: MrContextReaderConfig): GitLabCall {
     ...(config.authScheme ? { authScheme: config.authScheme } : {}),
     ...(config.fetchFn ? { fetchFn: config.fetchFn } : {}),
     ...(config.timeoutMs != null ? { timeoutMs: config.timeoutMs } : {}),
+    ...(config.retry ? { retry: config.retry } : {}),
   };
 }
 

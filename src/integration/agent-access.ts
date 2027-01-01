@@ -6,27 +6,35 @@
  * `identity-roster` report so both read the instance through one HTTP path and
  * one page walk rather than two copies that can drift.
  */
-import { gitlabFetch, gitlabPages, type GitLabApiCall } from "../gitlab/http.ts";
+import {
+  attemptsSuffix,
+  gitlabPages,
+  gitlabRead,
+  responseAttempts,
+  type GitLabApiCall,
+} from "../gitlab/http.ts";
 
 /** Where to read and as whom; the caller resolves the endpoint and credential. */
 export type AccessCall = GitLabApiCall;
 
-/** One GET against the instance, with its parsed body and raw status. */
+/** One GET against the instance, with its parsed body, raw status and attempts. */
 export async function accessGet(
   call: AccessCall,
   path: string,
-): Promise<{ status: number; json: unknown }> {
-  const res = await gitlabFetch({ ...call, path });
-  const text = await res.text();
-  let json: unknown = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      // non-JSON body
+): Promise<{ status: number; json: unknown; attempts: number }> {
+  return await gitlabRead({ ...call, path }, async (res) => {
+    const attempts = responseAttempts(res);
+    const text = await res.text();
+    let json: unknown = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // non-JSON body
+      }
     }
-  }
-  return { status: res.status, json };
+    return { status: res.status, json, attempts };
+  });
 }
 
 /**
@@ -40,12 +48,14 @@ export async function findUserId(
   call: AccessCall,
   username: string,
 ): Promise<number | null> {
-  const { status, json } = await accessGet(
+  const { status, json, attempts } = await accessGet(
     call,
     `/users?username=${encodeURIComponent(username)}`,
   );
   if (status !== 200 || !Array.isArray(json)) {
-    throw new Error(`list users ${username}: ${status}`);
+    throw new Error(
+      `list users ${username}: ${status}${attemptsSuffix(attempts)}`,
+    );
   }
   const hit = json.find((u: { username?: string }) => u.username === username);
   return hit ? (hit as { id: number }).id : null;
@@ -74,14 +84,18 @@ export async function projectAccessLevel(
   userId: number,
 ): Promise<number> {
   const enc = encodeURIComponent(project);
-  const { status, json } = await accessGet(
+  const { status, json, attempts } = await accessGet(
     call,
     `/projects/${enc}/members/all/${userId}`,
   );
   // 404 is "not a member" — the level a gap reports, not a throw.
   if (status === 404) return 0;
   if (status !== 200 || !json || typeof json !== "object") {
-    throw new Error(`get project member ${project}/${userId}: ${status}`);
+    throw new Error(
+      `get project member ${project}/${userId}: ${status}${
+        attemptsSuffix(attempts)
+      }`,
+    );
   }
   return (json as { access_level?: number }).access_level ?? 0;
 }

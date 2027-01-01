@@ -1,0 +1,38 @@
+// Hunt Snapshot v1
+
+exports[`A group listing that always answers 503 fails after three attempts and asks no project › delivery report output`] = `
+{
+  "exitCode": 1,
+  "stderr": [
+    "report-webhook-deliveries: could not list slopkit: list slopkit projects: 503 {\\"message\\":\\"boom\\"} (after 3 attempts)",
+  ],
+  "stdout": [
+    "gitlab read retry: list slopkit projects attempt 1/3 failed with 503 Service Unavailable; waiting <ms>",
+    "gitlab read retry: list slopkit projects attempt 2/3 failed with 503 Service Unavailable; waiting <ms>",
+  ],
+}
+`;
+
+exports[`A hook read recovered after a 503 leaves the delivery report green › delivery report output`] = `
+{
+  "exitCode": 0,
+  "stderr": [],
+  "stdout": [
+    "gitlab read retry: list hooks of 102 attempt 1/3 failed with 503 Service Unavailable; waiting <ms>",
+    "webhook-deliveries: projects=1 shared=0 hooks=1 refused=0 in 0 project(s) since=<now> unread=0",
+  ],
+}
+`;
+
+exports[`A hook read that always answers 503 is counted unread after three attempts › delivery report output`] = `
+{
+  "exitCode": 0,
+  "stderr": [],
+  "stdout": [
+    "gitlab read retry: list hooks of 102 attempt 1/3 failed with 503 Service Unavailable; waiting <ms>",
+    "gitlab read retry: list hooks of 102 attempt 2/3 failed with 503 Service Unavailable; waiting <ms>",
+    "webhook-deliveries: slopkit/agency unread hooks: list hooks of 102: 503 {\\"message\\":\\"boom\\"} (after 3 attempts)",
+    "webhook-deliveries: projects=1 shared=0 hooks=0 refused=0 in 0 project(s) since=<now> unread=1",
+  ],
+}
+`;

@@ -1,12 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import {
+  attemptsSuffix,
   GitLabRequestError,
   gitlabFetch,
   gitlabPages,
+  gitlabRead,
   gitlabRequest,
+  responseAttempts,
   type GitLabCall,
 } from "./http.ts";
+import { type ReportReadRetry, scrubToken } from "./report-read.ts";
 import type { LabelEvent } from "./mr-history.ts";
 import {
   readMrContext,
@@ -43,6 +47,11 @@ export type GitLabClientConfig = {
   authScheme?: "private-token" | "bearer";
   /** Inject a fake/retrying fetch in tests or callers. */
   fetchFn?: typeof fetch;
+  /**
+   * Retry policy for a nightly report's reads; absent means one attempt. Only
+   * GET requests use it, so a write is never attempted twice.
+   */
+  retry?: ReportReadRetry;
 };
 
 export type GitLabMr = {
@@ -244,6 +253,7 @@ export class GitLabClient {
       token: this.config.token,
       authScheme: this.config.authScheme ?? "private-token",
       fetchFn: this.fetchFn,
+      ...(this.config.retry ? { retry: this.config.retry } : {}),
     };
   }
 
@@ -334,6 +344,7 @@ export class GitLabClient {
       mrIid,
       fetchFn: this.fetchFn,
       ...(patience ? { patience } : {}),
+      ...(this.config.retry ? { retry: this.config.retry } : {}),
     });
   }
 
@@ -473,20 +484,29 @@ export class GitLabClient {
     const notes: GitLabNote[] = [];
     let page = 1;
     for (;;) {
-      const res = await gitlabFetch({
+      const read = await gitlabRead({
         ...this.call(),
         path: this.projectPath(
           `/merge_requests/${mrIid}/notes?sort=desc&order_by=created_at` +
             `&per_page=100&page=${page}`,
         ),
+        error: `list notes on !${mrIid}`,
+      }, async (res) => {
+        if (!res.ok) {
+          const text = scrubToken(await res.text(), this.config.token);
+          throw new Error(
+            `list notes on !${mrIid}: ${res.status} ${text}${
+              attemptsSuffix(responseAttempts(res))
+            }`,
+          );
+        }
+        return {
+          notes: await res.json() as GitLabNote[],
+          next: Number(res.headers.get("x-next-page")),
+        };
       });
-      if (!res.ok) {
-        throw new Error(
-          `list notes on !${mrIid}: ${res.status} ${await res.text()}`,
-        );
-      }
       let reachedOlder = false;
-      for (const note of await res.json() as GitLabNote[]) {
+      for (const note of read.notes) {
         const at = Date.parse(note.created_at);
         if (!Number.isFinite(at) || at < boundary) {
           reachedOlder = true;
@@ -495,9 +515,8 @@ export class GitLabClient {
         notes.push(note);
       }
       if (reachedOlder) break;
-      const next = Number(res.headers.get("x-next-page"));
-      if (!Number.isFinite(next) || next < 1) break;
-      page = next;
+      if (!Number.isFinite(read.next) || read.next < 1) break;
+      page = read.next;
     }
     return notes;
   }
@@ -1049,17 +1068,17 @@ export class GitLabClient {
     // commit MR refs endpoint when available. A failed fallback read is an
     // ordinary "no such MR" here, not a failure, so this one reads the raw
     // response and the check below decides.
-    const commitMrs = await gitlabFetch({
+    const list = await gitlabRead({
       ...this.call(),
       path: this.projectPath(
         `/repository/commits/${encodeURIComponent(sha)}/merge_requests`,
       ),
+    }, async (res) => {
+      if (!res.ok) return null;
+      return await res.json() as GitLabMr[];
     });
-    if (commitMrs.ok) {
-      const list = await commitMrs.json() as GitLabMr[];
-      const merged = list.find((m) => m.state === "merged");
-      if (merged) return withLabels(merged);
-    }
+    const merged = list?.find((m) => m.state === "merged");
+    if (merged) return withLabels(merged);
     return null;
   }
 

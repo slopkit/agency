@@ -163,7 +163,14 @@ function fakeFetch(route: Route) {
   return { fetchImpl, calls, requests };
 }
 
-async function run(route: Route, env: Record<string, string> = {}) {
+async function run(
+  route: Route,
+  env: Record<string, string> = {},
+  retry: {
+    sleep?: (ms: number) => Promise<void>;
+    random?: () => number;
+  } = {},
+) {
   const lines: string[] = [];
   const errors: string[] = [];
   const { fetchImpl, calls, requests } = fakeFetch(route);
@@ -178,6 +185,8 @@ async function run(route: Route, env: Record<string, string> = {}) {
     now: NOW,
     log: (l) => lines.push(l),
     logError: (l) => errors.push(l),
+    sleep: retry.sleep ?? (async () => {}),
+    random: retry.random ?? (() => 0),
   });
   return { code, lines, errors, calls, requests };
 }
@@ -797,5 +806,138 @@ describe("report-webhook-deliveries main", () => {
     expect(lines[0]).toContain("403");
     expect(lines.at(-1)).toContain("shared=0");
     expect(lines.at(-1)).toContain("unread=1");
+  });
+});
+
+describe("report-webhook-deliveries — a transient GitLab read", () => {
+  it("fails the job after three attempts on the group listing and reads no project", async () => {
+    const waits: number[] = [];
+    const { code, lines, errors, calls } = await run(
+      () => ({ status: 503, body: {} }),
+      {},
+      {
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+        random: () => 0.5,
+      },
+    );
+    expect(code).toBe(1);
+    expect(errors[0]).toContain("could not list slopkit");
+    expect(errors[0]).toContain("list slopkit projects");
+    expect(errors[0]).toContain("503");
+    expect(errors[0]).toContain("(after 3 attempts)");
+    expect(calls.filter((c) => c.includes("/groups/slopkit/projects")))
+      .toHaveLength(3);
+    expect(calls.some((c) => /\/projects\/\d+\//.test(c))).toBe(false);
+    expect(lines.filter((l) => l.startsWith("gitlab read retry:")))
+      .toHaveLength(2);
+    expect(waits).toEqual([2_500, 8_500]);
+  });
+
+  it("lets a project read recovered on retry leave the report green with one trace line", async () => {
+    const waits: number[] = [];
+    let hookReads = 0;
+    const { code, lines, calls } = await run(
+      (url) => {
+        const p = url.pathname;
+        if (p.endsWith("/groups/slopkit/projects")) {
+          return {
+            body: [{ id: 1, path_with_namespace: "slopkit/p" }],
+          };
+        }
+        if (p.endsWith("/projects/1/hooks")) {
+          hookReads += 1;
+          return hookReads === 1
+            ? { status: 503, body: {} }
+            : {
+              body: [{ id: 2, url: "https://relay.example/hooks/gitlab" }],
+            };
+        }
+        if (p.endsWith("/projects/1/hooks/2/events")) return { body: [] };
+        throw new Error(`unexpected ${p}`);
+      },
+      {},
+      {
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+        random: () => 0.5,
+      },
+    );
+    expect(code).toBe(0);
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces).toEqual([
+      "gitlab read retry: list hooks of 1 attempt 1/3" +
+      " failed with 503; waiting 2500ms",
+    ]);
+    expect(calls.filter((c) => c.includes("/projects/1/hooks?")))
+      .toHaveLength(2);
+    expect(waits).toEqual([2_500]);
+    expect(lines.at(-1)).toContain("hooks=1 refused=0");
+    expect(lines.at(-1)).toContain("unread=0");
+  });
+
+  it("counts a project unread after three attempts when the outage starts after the listing", async () => {
+    const waits: number[] = [];
+    const { code, lines, calls } = await run(
+      (url) => {
+        if (url.pathname.endsWith("/groups/slopkit/projects")) {
+          return {
+            body: [{ id: 1, path_with_namespace: "slopkit/p" }],
+          };
+        }
+        return { status: 503, body: {} };
+      },
+      {},
+      {
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+        random: () => 0.5,
+      },
+    );
+    expect(code).toBe(0);
+    expect(lines).toContain(
+      "webhook-deliveries: slopkit/p unread hooks: list hooks of 1: 503 {}" +
+        " (after 3 attempts)",
+    );
+    expect(calls.filter((c) => c.includes("/projects/1/hooks?")))
+      .toHaveLength(3);
+    expect(waits).toEqual([2_500, 8_500]);
+    expect(lines.at(-1)).toContain("unread=1");
+  });
+
+  it("makes the remaining project reads one attempt after one exhausts its retries", async () => {
+    const waits: number[] = [];
+    const projects = Array.from({ length: 7 }, (_, i) => ({
+      id: i + 1,
+      path_with_namespace: `slopkit/p${i + 1}`,
+    }));
+    const { code, lines, calls } = await run(
+      (url) => {
+        if (url.pathname.endsWith("/groups/slopkit/projects")) {
+          return { body: projects };
+        }
+        return { status: 503, body: {} };
+      },
+      {},
+      {
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+        random: () => 0.5,
+      },
+    );
+    expect(code).toBe(0);
+    expect(lines.filter((l) => l.includes(" unread hooks: "))).toHaveLength(7);
+    expect(lines.at(-1)).toContain("unread=7");
+    const hookCalls = calls.filter((c) => /\/projects\/\d+\/hooks\?/.test(c));
+    // Six project reads started at once; the seventh waited for a worker and
+    // found the run already exhausted, so it made one attempt.
+    expect(hookCalls.filter((c) => c.includes("/projects/7/hooks"))).toHaveLength(1);
+    expect(hookCalls.length).toBeLessThan(21);
+    expect(hookCalls.length).toBeGreaterThan(7);
+    expect(waits.some((ms) => ms === 8_500)).toBe(true);
   });
 });

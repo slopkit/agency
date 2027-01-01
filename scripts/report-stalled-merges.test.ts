@@ -1700,3 +1700,80 @@ describe("report-stalled-merges — the nightly re-drive", () => {
     expect(second.text()).not.toContain("escalated:");
   });
 });
+
+describe("report-stalled-merges — a transient GitLab read", () => {
+  it("lets a read recovered on retry finish the report with one trace line", async () => {
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    let failedOnce = false;
+    const flaky = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (!failedOnce && url.includes("/issues?")) {
+        failedOnce = true;
+        return new Response("busy", {
+          status: 503,
+          statusText: "Service Unavailable",
+        });
+      }
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const { log, lines } = capture();
+    const waits: number[] = [];
+    const code = await main({
+      args: ["--no-issue"],
+      env: ENV,
+      fetchImpl: flaky,
+      log,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces).toEqual([
+      "gitlab read retry: list open issues attempt 1/3" +
+      " failed with 503 Service Unavailable; waiting 2500ms",
+    ]);
+    expect(waits).toEqual([2_500]);
+    expect(lines.join("\n")).toContain("report-stalled-merges: read=0");
+  });
+
+  it("fails the report after three attempts with the call, attempts and last answer", async () => {
+    const stub = stubFetch({
+      merged: ESCAPED,
+      openIssues: [{ iid: 5, description: TRACKER }],
+    });
+    const waits: number[] = [];
+    const refusing = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      if (String(input).includes("/issues?")) {
+        return new Response("busy", { status: 503 });
+      }
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const { log } = capture();
+    await expect(
+      main({
+        args: ["--no-issue"],
+        env: ENV,
+        fetchImpl: refusing,
+        log,
+        sleep: async (ms) => {
+          waits.push(ms);
+        },
+        random: () => 0.5,
+      }),
+    ).rejects.toThrow(
+      /list open issues: 503 busy \(after 3 attempts\)/,
+    );
+    expect(waits).toEqual([2_500, 8_500]);
+  });
+});

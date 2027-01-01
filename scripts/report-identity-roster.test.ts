@@ -235,6 +235,8 @@ async function runOn(
     now: NOW,
     log: (line) => lines.push(String(line)),
     logError: (line) => errors.push(String(line)),
+    sleep: async () => {},
+    random: () => 0,
     ...override,
   });
   return { code, lines, errors };
@@ -537,5 +539,98 @@ describe("report-identity-roster — the roster cannot be read", () => {
     expect(code).toBe(1);
     expect(stub.urls).toEqual([]);
     expect(errors.join("\n")).toContain("GITLAB_TOKEN");
+  });
+});
+
+describe("report-identity-roster — a transient GitLab read", () => {
+  it("attempts a token-column 503 three times before reading unknown", async () => {
+    const stub = stubFetch({ variableStatus: { KIT_TOKEN_INDEXER: 503 } });
+    const { code, lines, errors } = await runOn(stub, {
+      sleep: async () => {},
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    expect(errors).toEqual([]);
+    expect(lines).toContain(
+      "roster bot-indexer: user=present group=40/40 token=unknown",
+    );
+    const calls = stub.urls.filter((u) =>
+      u.includes("/groups/slopkit/variables/KIT_TOKEN_INDEXER")
+    );
+    expect(calls).toHaveLength(3);
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces.length).toBeGreaterThanOrEqual(2);
+    expect(traces[0]).toContain(
+      "GET /groups/slopkit/variables/KIT_TOKEN_INDEXER",
+    );
+    expect(traces[0]).toContain("attempt 1/3");
+    expect(traces[0]).toContain("503");
+    expect(traces[0]).toContain("waiting 2500ms");
+  });
+
+  it("lets a user lookup recovered on retry finish the roster with one trace line", async () => {
+    const stub = stubFetch({});
+    let failedOnce = false;
+    const flaky = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = new URL(String(input));
+      if (
+        !failedOnce && url.pathname.endsWith("/users") &&
+        url.searchParams.get("username") === "bot-indexer"
+      ) {
+        failedOnce = true;
+        return new Response("boom", { status: 503 });
+      }
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const lines: string[] = [];
+    const errors: string[] = [];
+    const waits: number[] = [];
+    const code = await main({
+      args: [],
+      env: { GITLAB_TOKEN: "t", GITLAB_PROJECT: "slopkit/agency" },
+      fetchImpl: flaky,
+      now: NOW,
+      log: (line) => lines.push(String(line)),
+      logError: (line) => errors.push(String(line)),
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    expect(errors).toEqual([]);
+    expect(lines).toContain(
+      "roster bot-indexer: user=present group=40/40 token=present",
+    );
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces).toHaveLength(1);
+    expect(traces[0]).toContain("GET /users?username=bot-indexer");
+    expect(traces[0]).toContain("attempt 1/3");
+    expect(traces[0]).toContain("waiting 2500ms");
+    expect(waits).toEqual([2_500]);
+  });
+
+  it("names the call, attempts and last answer when a roster read exhausts retries", async () => {
+    const waits: number[] = [];
+    const stub = stubFetch({ memberStatus: 503 });
+    const { code, lines, errors } = await runOn(stub, {
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(1);
+    const text = errors.join("\n");
+    expect(text).toContain("identity roster unreadable");
+    expect(text).toContain("list group members slopkit: 503 boom");
+    expect(text).toContain("(after 3 attempts)");
+    expect(rosterLines(lines)).toEqual([]);
+    expect(waits).toEqual([2_500, 8_500]);
+    expect(
+      stub.urls.filter((u) => u.includes("/groups/slopkit/members/all")),
+    ).toHaveLength(3);
   });
 });

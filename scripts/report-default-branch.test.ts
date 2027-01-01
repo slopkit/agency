@@ -205,6 +205,8 @@ async function run(options: StubOptions = {}, now = new Date("2026-11-13T02:03:0
     now,
     log,
     logError,
+    sleep: async () => {},
+    random: () => 0,
   });
   const printed = lines.filter((line) => line.startsWith("default-branch:"));
   return { code, lines, whole: whole(), printed, stub };
@@ -558,6 +560,8 @@ describe("report-default-branch — the one case that is a red job", () => {
       }) as typeof fetch,
       log,
       logError,
+      sleep: async () => {},
+      random: () => 0,
     });
     expect(code).toBe(1);
     expect(lines.join("\n")).toContain("could not list pipelines for main");
@@ -821,5 +825,163 @@ describe("the credential the report carries", () => {
       expect(request.headers["JOB-TOKEN"]).toBeUndefined();
       expect(request.headers["Authorization"]).toBeUndefined();
     }
+  });
+});
+
+describe("report-default-branch — a transient GitLab read", () => {
+  it("fails after three attempts with the call, attempts and last answer", async () => {
+    const { code, whole, stub } = await run({ branchStatus: 503 });
+    expect(code).toBe(1);
+    expect(whole).toContain("could not read main");
+    expect(whole).toContain("GET /projects/102/repository/branches/main");
+    expect(whole).toContain("503");
+    expect(whole).toContain("(after 3 attempts)");
+    expect(stub.urls.filter((u) => u.includes("/repository/branches/")))
+      .toHaveLength(3);
+  });
+
+  it("lets a branch read recovered on retry print the normal line with one trace line", async () => {
+    const stub = stubFetch({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+    });
+    let failedOnce = false;
+    const flaky = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      const url = String(input);
+      if (!failedOnce && url.includes("/repository/branches/")) {
+        failedOnce = true;
+        return new Response("busy", {
+          status: 503,
+          statusText: "Service Unavailable",
+        });
+      }
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const { log, logError, lines } = capture();
+    const waits: number[] = [];
+    const code = await main({
+      env: ENV,
+      fetchImpl: flaky,
+      registryFetchImpl: stub.fetchImpl,
+      now: new Date("2026-11-13T02:03:00Z"),
+      log,
+      logError,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    expect(lines).toContain(
+      "default-branch: sha=fcb952f4 head=17412 success" +
+        " | last-red=17411 test-node (9 x TS2451) 4h40m ago | fleet=16/16",
+    );
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces).toEqual([
+      "gitlab read retry: GET /projects/102/repository/branches/main" +
+      " attempt 1/3 failed with 503 Service Unavailable; waiting 2500ms",
+    ]);
+    expect(waits).toEqual([2_500]);
+  });
+});
+
+describe("report-default-branch — a trace body that times out mid-read", () => {
+  function erroredTraceBody(): Response {
+    const error = new Error("The operation was aborted due to timeout");
+    error.name = "TimeoutError";
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.error(error);
+        },
+      }),
+      { status: 200 },
+    );
+  }
+
+  it("retries the trace read and finishes the line with one trace line", async () => {
+    const stub = stubFetch({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+    });
+    let traceFailedOnce = false;
+    const flaky = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      if (!traceFailedOnce && String(input).includes("/trace")) {
+        traceFailedOnce = true;
+        return erroredTraceBody();
+      }
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const { log, logError, lines } = capture();
+    const waits: number[] = [];
+    const code = await main({
+      env: ENV,
+      fetchImpl: flaky,
+      registryFetchImpl: stub.fetchImpl,
+      now: new Date("2026-11-13T02:03:00Z"),
+      log,
+      logError,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    expect(lines).toContain(
+      "default-branch: sha=fcb952f4 head=17412 success" +
+        " | last-red=17411 test-node (9 x TS2451) 4h40m ago | fleet=16/16",
+    );
+    const traces = lines.filter((l) => l.startsWith("gitlab read retry:"));
+    expect(traces).toEqual([
+      "gitlab read retry: GET /projects/102/jobs/85146/trace" +
+      " attempt 1/3 failed with The operation was aborted due to timeout;" +
+      " waiting 2500ms",
+    ]);
+    expect(waits).toEqual([2_500]);
+  });
+
+  it("names the call, attempts and last failure when the trace body always times out", async () => {
+    const stub = stubFetch({
+      headPipelines: HEAD,
+      failedPipelines: RED,
+      jobs: TEST_NODE_FAILED,
+    });
+    const refusing = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      if (String(input).includes("/trace")) return erroredTraceBody();
+      return stub.fetchImpl(input, init);
+    }) as typeof fetch;
+    const { log, logError, lines } = capture();
+    const waits: number[] = [];
+    const code = await main({
+      env: ENV,
+      fetchImpl: refusing,
+      registryFetchImpl: stub.fetchImpl,
+      now: new Date("2026-11-13T02:03:00Z"),
+      log,
+      logError,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+      random: () => 0.5,
+    });
+    expect(code).toBe(0);
+    expect(lines.join("\n")).toContain(
+      "last-red=17411 test-node (no count: GET /projects/102/jobs/85146/trace:" +
+        " The operation was aborted due to timeout (after 3 attempts))",
+    );
+    expect(waits).toEqual([2_500, 8_500]);
+    expect(lines.filter((l) => l.startsWith("gitlab read retry:")))
+      .toHaveLength(2);
   });
 });

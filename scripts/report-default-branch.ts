@@ -45,10 +45,13 @@ import { errorMessage } from "../src/errors.ts";
 import { gitlabApiUrl, gitlabToken } from "../src/gitlab/env.ts";
 import { judgeFailedRun } from "../src/forge/ci-failure.ts";
 import {
-  gitlabFetch,
+  attemptsSuffix,
   gitlabPages,
+  gitlabRead,
+  responseAttempts,
   type GitLabApiCall,
 } from "../src/gitlab/http.ts";
+import { createReportReadRetry } from "../src/gitlab/report-read.ts";
 import { flagValue } from "../src/util/cli-args.ts";
 import {
   DEFAULT_HOST,
@@ -173,6 +176,9 @@ export type RunOptions = {
   now?: Date;
   log?: (...args: unknown[]) => void;
   logError?: (...args: unknown[]) => void;
+  /** Injectable wait and jitter for the read retry, for tests. */
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
 };
 
 /** `16d1e8c0`, the way GitLab shortens a sha in a trace. */
@@ -279,17 +285,25 @@ type Read<T> =
   | { ok: true; value: T }
   | { ok: false; status: number; message: string };
 
-function failure(res: Response): string {
-  return `${res.status} ${res.statusText}`.trim();
+function failure(res: Response, path: string): string {
+  const base = `${res.status} ${res.statusText}`.trim();
+  const attempts = responseAttempts(res);
+  return attempts > 1
+    ? `GET ${path}: ${base}${attemptsSuffix(attempts)}`
+    : base;
 }
 
 async function getJson<T>(api: GitLabApiCall, path: string): Promise<Read<T>> {
   try {
-    // The raw level: this report keeps its own `"<status> <statusText>"` line,
-    // and its callers report a failed read rather than throwing it.
-    const res = await gitlabFetch({ ...api, path });
-    if (!res.ok) return { ok: false, status: res.status, message: failure(res) };
-    return { ok: true, value: await res.json() as T };
+    // The raw response level: this report keeps its own
+    // `"<status> <statusText>"` line, and its callers report a failed read
+    // rather than throwing it. The body is read inside the retried attempt.
+    return await gitlabRead<Read<T>>({ ...api, path }, async (res) => {
+      if (!res.ok) {
+        return { ok: false, status: res.status, message: failure(res, path) };
+      }
+      return { ok: true, value: await res.json() as T };
+    });
   } catch (error) {
     return { ok: false, status: 0, message: errorMessage(error) };
   }
@@ -310,43 +324,51 @@ type TraceRead = { ok: true; text: string } | { ok: false; reason: string };
 async function readTrace(api: GitLabApiCall, path: string): Promise<TraceRead> {
   try {
     // `Range` is the caller's extra header; the auth header and the budget are
-    // still the shape's.
-    const res = await gitlabFetch({
+    // still the shape's. Reading the stream is inside the retried attempt, so
+    // a timeout while the trace is arriving is retried like one before it.
+    return await gitlabRead<TraceRead>({
       ...api,
       path,
       headers: { Range: `bytes=0-${MAX_TRACE_BYTES - 1}` },
-    });
-    if (!res.ok) return { ok: false, reason: `trace ${failure(res)}` };
+    }, async (res) => {
+      if (!res.ok) return { ok: false, reason: `trace ${failure(res, path)}` };
 
-    const range = res.headers.get("content-range");
-    const total = range ? Number(/\/(\d+)\s*$/.exec(range)?.[1] ?? NaN) : NaN;
-    if (Number.isFinite(total) && total > MAX_TRACE_BYTES) {
-      return { ok: false, reason: `trace larger than ${MAX_TRACE_BYTES} bytes` };
-    }
-    if (res.status === 206 && !Number.isFinite(total)) {
-      return { ok: false, reason: "trace is a partial read of unknown length" };
-    }
-    if (!res.body) {
-      const text = await res.text();
-      return text.length > MAX_TRACE_BYTES
-        ? { ok: false, reason: `trace larger than ${MAX_TRACE_BYTES} bytes` }
-        : { ok: true, text };
-    }
-
-    const chunks: Buffer[] = [];
-    let read = 0;
-    const reader = res.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      read += value.byteLength;
-      if (read > MAX_TRACE_BYTES) {
-        await reader.cancel().catch(() => {});
-        return { ok: false, reason: `trace larger than ${MAX_TRACE_BYTES} bytes` };
+      const range = res.headers.get("content-range");
+      const total = range ? Number(/\/(\d+)\s*$/.exec(range)?.[1] ?? NaN) : NaN;
+      if (Number.isFinite(total) && total > MAX_TRACE_BYTES) {
+        return {
+          ok: false,
+          reason: `trace larger than ${MAX_TRACE_BYTES} bytes`,
+        };
       }
-      chunks.push(Buffer.from(value));
-    }
-    return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
+      if (res.status === 206 && !Number.isFinite(total)) {
+        return { ok: false, reason: "trace is a partial read of unknown length" };
+      }
+      if (!res.body) {
+        const text = await res.text();
+        return text.length > MAX_TRACE_BYTES
+          ? { ok: false, reason: `trace larger than ${MAX_TRACE_BYTES} bytes` }
+          : { ok: true, text };
+      }
+
+      const chunks: Buffer[] = [];
+      let read = 0;
+      const reader = res.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        read += value.byteLength;
+        if (read > MAX_TRACE_BYTES) {
+          await reader.cancel().catch(() => {});
+          return {
+            ok: false,
+            reason: `trace larger than ${MAX_TRACE_BYTES} bytes`,
+          };
+        }
+        chunks.push(Buffer.from(value));
+      }
+      return { ok: true, text: Buffer.concat(chunks).toString("utf8") };
+    });
   } catch (error) {
     return { ok: false, reason: errorMessage(error) };
   }
@@ -535,6 +557,8 @@ export async function main({
   now = new Date(),
   log = console.log,
   logError = console.error,
+  sleep,
+  random,
 }: RunOptions): Promise<number> {
   // A CI job, so the endpoint is the pipeline's: `CI_API_V4_URL` outranks
   // `GITLAB_HOST`, which is only the fallback, and the credential is the shared
@@ -545,6 +569,11 @@ export async function main({
     apiUrl: gitlabApiUrl(env, "pipeline"),
     token: gitlabToken(env),
     fetchFn: fetchImpl,
+    retry: createReportReadRetry({
+      log: (line) => log(line),
+      ...(sleep ? { sleep } : {}),
+      ...(random ? { random } : {}),
+    }),
   };
   const branch = env.CI_DEFAULT_BRANCH?.trim() || "main";
   const environment = flagValue(args, "environment") ||
