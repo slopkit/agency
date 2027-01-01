@@ -40,6 +40,16 @@ The `KIT_RUN_MAINTENANCE` half is not bookkeeping: without it, another project's
 would run these reports against that project with the agency grouped token, and file its findings in
 the wrong place.
 
+Those four reports retry a transient GitLab read. A read that times out or answers `429`, `502`,
+`503` or `504` is tried up to three times, about 2 and then 8 seconds apart with up to a second of
+jitter, and each attempt gets its own 30-second budget. A retry prints
+`gitlab read retry: <call> attempt <n>/3 failed with …; waiting …ms` above the report's own lines,
+and a read that fails all three names the call, the attempts and the last answer where that read
+already ends the job. Once one read in a run has used its three attempts on a transient answer, the
+rest of that run's reads are tried once, so an outage after the `webhook-deliveries` group listing
+counts every project `unread` without costing three attempts apiece. The issue ledger, a comment and
+the re-drive keep one attempt, as do the reads of the relay, the console and the agent tools.
+
 ## The daily roles
 
 The steward, indexer, guardian, janitor and documentation sweep are not on pipeline schedules. Each
