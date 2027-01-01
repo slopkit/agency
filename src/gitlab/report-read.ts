@@ -75,16 +75,6 @@ export function isReportRetryableStatus(status: number): boolean {
   return REPORT_READ_TRANSIENT_STATUSES.includes(status);
 }
 
-/**
- * True for a request the shared budget cut off. `AbortSignal.timeout` rejects
- * with a `TimeoutError`; a caller-aborted signal rejects with `AbortError`.
- */
-export function isReportTimeout(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const name = (error as { name?: unknown }).name;
-  return name === "TimeoutError" || name === "AbortError";
-}
-
 /** The wait before the attempt after `attempt`, with its jitter. */
 export function reportReadWaitMs(
   retry: ReportReadRetry,
