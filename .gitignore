@@ -8,7 +8,6 @@ dist/
 # devenv / direnv
 .devenv/
 .direnv/
-devenv.lock
 
 # IDE
 .idea/workspace.xml
