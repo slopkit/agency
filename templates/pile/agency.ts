@@ -4,13 +4,13 @@ import { thread } from "@slopkit/crank/pile";
 
 const who = agents("planner", "developer", "reviewer", "tester", "documenter");
 
-export default thread("Agency", "Plan, build, review, test, bring the docs up to date, land.")
+export default thread("Agency", "Plan, build, review, test, bring the docs up to date, merge.")
   .step({ plan: agent(who.planner, {
-    goal: "The Outcome holds a plan with acceptance criteria that fits one thread, and nothing in it waits for an answer.",
+    goal: "There is a plan with acceptance criteria that fits one thread, and nothing in it waits for an answer.",
     how: "Use the skill `stage-plan`.",
   }) })
   // A step that says no sends the work back to the first one of its rounds.
-  // So does a Check that fails, or a conflict, when the Thread is to land.
+  // So does a Check that fails, or a conflict, when the Thread is to be merged.
   .rounds(10, (round) => round
     .step({ build: agent(who.developer, {
       goal: "The plan is built and pushed, its own checks pass, and every mandatory finding is answered.",
