@@ -12,7 +12,7 @@ Writing nothing is the default, and it needs no defence.
 3. Hold every line to `review-documentation`. Change the pages that exist; do not start docs a repository does not have. Architecture pages must stay true.
 4. Keep what you add within the size of the change: at most as many lines as it added and removed, or five when it is smaller. Above 200 lines, `ask` first.
 5. The changelog gets what a user notices, in its own structure and words, under its unreleased part. Take versions and dates from the repository.
-6. Never touch agent instruction files or a spec that records a decision. When the change makes one of them false, say so in the Outcome.
-7. Commit to `write-tech-commit-message` and push. `finish_stage` with `passed`, also without a commit. The Outcome is at most three sentences: which pages changed and why, or why none.
+6. Never touch agent instruction files or a spec that records a decision. When the change makes one of them false, say so in `open`.
+7. Commit to `write-tech-commit-message` and push. `finish_stage` with `passed`, also without a commit. The Outcome says which pages changed and why, or why none.
 
 When the review sent docs back, fix the mandatory findings. Whether to add what it suggests is your decision; say why not.

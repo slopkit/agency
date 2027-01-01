@@ -31,17 +31,17 @@ export const SHARED_SKILLS: Record<string, ReadonlyArray<readonly [string, strin
     ["in place of the MR diff", "in place of the Thread's diff"],
     [
       "1. Plan/spec files under `.slopkit/` for this MR (task → epic → spec chain).\n2. Issue/MR references in commit messages — fetch via GitLab tools when needed.\n3. A path the user passed as an argument.\n4. If nothing is found, ask via `mr_comment`. If they say there isn't one, the **Spec** axis skips and reports \"no spec available\".",
-      "1. The Outcome of the Stage that planned, and the Artifact it names.\n2. The Thread's first message and what people wrote since: `read_thread`.\n3. A spec file those name.\n4. If nothing says what was wanted, the **Spec** axis skips and reports \"no spec available\".",
+      "1. The file `plan.md` of the Stage that planned, or its Outcome when there is none.\n2. The Thread's first message and what people wrote since: `read_thread`.\n3. A spec file those name.\n4. If nothing says what was wanted, the **Spec** axis skips and reports \"no spec available\".",
     ],
     [
       "Post one `mr_comment`. Its first line",
-      "The findings are the Outcome of a review Stage. Its first line",
+      "The findings are a file of the review Stage, `review.md`. Its first line",
     ],
     [
       "The note is the list of things the author has to act on or decide.",
       "It is the list of things the author has to act on or decide.",
     ],
-    ["With no findings the whole note is:", "With no findings the whole Outcome is:"],
+    ["With no findings the whole note is:", "With no findings there is no file, and the Outcome is:"],
   ],
   "diagnosing-bugs": [
     ["Stop and say so explicitly via `mr_comment`.", "Stop and say so explicitly with `ask`."],

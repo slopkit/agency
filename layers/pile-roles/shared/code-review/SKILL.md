@@ -26,7 +26,7 @@ Before going further, confirm the fixed point resolves (`git rev-parse <fixed-po
 
 Look for the originating spec, in this order:
 
-1. The Outcome of the Stage that planned, and the Artifact it names.
+1. The file `plan.md` of the Stage that planned, or its Outcome when there is none.
 2. The Thread's first message and what people wrote since: `read_thread`.
 3. A spec file those name.
 4. If nothing says what was wanted, the **Spec** axis skips and reports "no spec available".
@@ -67,7 +67,7 @@ If the spec is missing, skip Spec and note this in the final report.
 
 ### 5. Aggregate
 
-The findings are the Outcome of a review Stage. Its first line is the commit and the verdict: "changes requested", "approved, 2 optional findings", or "no findings". Then come the findings, mandatory and optional, under `## Standards` and `## Spec`. A heading appears only above a finding. Do **not** merge or rerank findings across axes (see _Why two axes_).
+The findings are a file of the review Stage, `review.md`. Its first line is the commit and the verdict: "changes requested", "approved, 2 optional findings", or "no findings". Then come the findings, mandatory and optional, under `## Standards` and `## Spec`. A heading appears only above a finding. Do **not** merge or rerank findings across axes (see _Why two axes_).
 
 It is the list of things the author has to act on or decide. Each finding stands alone: where it is, what goes wrong, what would resolve it. What you checked and found sound is already said by the verdict. Name a check only when you could not run it and the tester should.
 
@@ -83,7 +83,7 @@ Reviewed `f85f6546`: changes requested.
 - **Optional** `relay/webhook.ts:459` works out the forge again for each request although the handler already knows it. Pass it through so the two cannot disagree.
 ```
 
-With no findings the whole Outcome is: Reviewed `f933e4d0`: no findings.
+With no findings there is no file, and the Outcome is: Reviewed `f933e4d0`: no findings.
 
 ## Why two axes
 

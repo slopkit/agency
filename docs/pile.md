@@ -39,8 +39,8 @@ Build, Review, Test, the two Stages of the docs and Land are one loop, and what 
 |---|---|---|
 | A role | An image with its own token | An agent in Pile with its own image, `agency-pile-<role>`, that has the tools and the skills of its Stages alone. Pile gives each Turn its token. Each agent has a session of its own in each Thread |
 | Its lane | The tool refuses a status that is not the role's | Pile takes a verdict only for the agent's own Stage. That a reviewer pushes nothing, and that nobody skips a Stage with `move_on` or `edit_workflow`, are instructions and no walls. What must never be skipped belongs in a Repo Rule: a required Check, or a person's approval |
-| Handoff | Notes and two blocks in the description | The Outcome of the Stage |
-| Plan | A file under `.slopkit/plans/` on the branch | The Outcome of Plan, or an Artifact when it is long. It never lands |
+| Handoff | Notes and two blocks in the description | The Outcome of the Stage in at most three sentences, what is `open` in short lines, and files for plans and findings |
+| Plan | A file under `.slopkit/plans/` on the branch | The file `plan.md` in the Thread. It never lands |
 | Rounds | 10 for the whole merge request since a person's last answer | 10 from Build to Land, 5 for Docs and its review. Then a person allows more |
 | A failed Check | The relay wakes an agent, which may restart a job with `mr_restart_job` | Pile calls the developer when a required one fails, who reads its Failure Report before the output. Nobody waits for Checks |
 | Cost | $1 a run | The limits in Pile's settings, for each Thread |
