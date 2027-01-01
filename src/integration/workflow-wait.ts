@@ -89,6 +89,63 @@ export function pickSplitChildMr<T extends MrLike>(
   );
 }
 
+/**
+ * The delivery path a handoff merge request's own labels name.
+ *
+ * A work-item kind wins over `kit::spec`: a retype can leave the spec label in
+ * place for a moment, and taking the split path there approves and merges the
+ * merge request the scaffolder just retyped. Only a merge request that still
+ * carries `kit::spec` without a work-item kind is a spec to split.
+ */
+export type DeliveryShape =
+  | { kind: "task" }
+  | { kind: "epic" }
+  | { kind: "split" };
+
+export function deliveryShape(labels: readonly string[]): DeliveryShape | null {
+  if (labels.includes(KIT.task)) return { kind: "task" };
+  if (labels.includes(KIT.epic)) return { kind: "epic" };
+  if (labels.includes(KIT.spec)) return { kind: "split" };
+  return null;
+}
+
+/**
+ * A settled delivery shape: a retyped work item continues on its own merge
+ * request, while a split names the child merge request it continues on.
+ */
+export type SettledDelivery =
+  | { kind: "task" }
+  | { kind: "epic" }
+  | { kind: "split"; child: MrLike };
+
+/**
+ * Settle a shape against the split children that are open.
+ *
+ * A merge request still on `kit::spec` with no opened child has not settled:
+ * the handoff note can land before a retype's label change, and taking the
+ * split path on that read approves and merges a merge request being retyped.
+ */
+export function settleDelivery(
+  shape: DeliveryShape | null,
+  splitChild: MrLike | null,
+): SettledDelivery | null {
+  if (shape === null) return null;
+  if (shape.kind !== "split") return shape;
+  return splitChild ? { kind: "split", child: splitChild } : null;
+}
+
+/**
+ * The one job-log line naming the shape taken and the merge request the suite
+ * continues on: the retyped merge request itself, or the split child.
+ */
+export function deliveryShapeLogLine(
+  shape: DeliveryShape,
+  continuedOnIid: number,
+): string {
+  const taken = shape.kind === "split" ? "split" : `retyped kit::${shape.kind}`;
+  return `delivery shape: ${taken}; continuing on !${continuedOnIid}`;
+}
+
 export type NamespaceLike = {
   id: number;
   path: string;
@@ -127,6 +184,35 @@ export type LabelEventLike = {
   label?: { name?: string } | null;
   user?: { username?: string } | null;
 };
+
+/** A label event applied by a role's own `bot-*` identity. */
+export function labelEventFromAgentRole(
+  event: LabelEventLike,
+  role: string,
+): boolean {
+  return event.user?.username === agentUsernameForRole(role);
+}
+
+/**
+ * Did the scaffolder hand off a draft spec?
+ *
+ * It hands off with its report note (never the start note posted before the
+ * read) or by changing a label under its own identity. A commit and a session
+ * with turns appear before the role has decided the spec's shape, so neither
+ * is an input here. The suite's re-kick rewrites status labels under another
+ * identity, so it never matches; an unreadable label-event history yields no
+ * label evidence and leaves the wait running.
+ */
+export function scaffolderHandedOff(
+  notes: readonly NoteLike[],
+  labelEvents: readonly LabelEventLike[] | null,
+): boolean {
+  if (notes.some((note) => isAgentReportNote(note, "scaffolder"))) return true;
+  if (labelEvents === null) return false;
+  return labelEvents.some((event) =>
+    labelEventFromAgentRole(event, "scaffolder")
+  );
+}
 
 /**
  * Why a wait for a merge verdict cannot finish, or null when nothing blocks it.

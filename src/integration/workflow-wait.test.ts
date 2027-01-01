@@ -5,11 +5,14 @@ import {
   branchWaitDecision,
   commitFromAgentRole,
   createOnceBranchIsSeen,
+  deliveryShape,
+  deliveryShapeLogLine,
   HUMAN_QUESTION_LABEL,
   humanQuestionFinding,
   isAgentNote,
   isAgentReportNote,
   isSplitChildMr,
+  labelEventFromAgentRole,
   labelsIncludeAny,
   missingNamespaceMessage,
   noteAfter,
@@ -17,6 +20,8 @@ import {
   pickSplitChildMr,
   pollUntil,
   PollFinding,
+  scaffolderHandedOff,
+  settleDelivery,
 } from "./workflow-wait.ts";
 
 describe("agentUsernameForRole", () => {
@@ -108,6 +113,177 @@ describe("pickSplitChildMr", () => {
     expect(
       pickSplitChildMr([{ iid: 2, labels: ["kit::spec"] }], 2),
     ).toBeNull();
+  });
+});
+
+describe("deliveryShape", () => {
+  it("takes a retyped task even when kit::spec is still carried", () => {
+    expect(deliveryShape(["kit::task", "status::draft"])).toEqual({
+      kind: "task",
+    });
+    expect(deliveryShape(["kit::spec", "kit::task", "status::draft"])).toEqual(
+      { kind: "task" },
+    );
+  });
+
+  it("takes a retyped epic even when kit::spec is still carried", () => {
+    expect(deliveryShape(["kit::epic", "status::draft"])).toEqual({
+      kind: "epic",
+    });
+    expect(deliveryShape(["kit::spec", "kit::epic", "status::draft"])).toEqual(
+      { kind: "epic" },
+    );
+  });
+
+  it("keeps the split path for a merge request that still carries kit::spec", () => {
+    expect(deliveryShape(["kit::spec", "status::draft"])).toEqual({
+      kind: "split",
+    });
+  });
+
+  it("prefers a task when both work-item kinds are carried", () => {
+    expect(deliveryShape(["kit::spec", "kit::epic", "kit::task"])).toEqual({
+      kind: "task",
+    });
+  });
+
+  it("names no shape when no kit kind is carried", () => {
+    expect(deliveryShape(["status::draft"])).toBeNull();
+    expect(deliveryShape([])).toBeNull();
+  });
+});
+
+describe("settleDelivery", () => {
+  const child = { iid: 6, labels: ["kit::task", "status::draft"] };
+
+  it("leaves a spec unsettled until its split child is open", () => {
+    expect(settleDelivery(deliveryShape(["kit::spec"]), null)).toBeNull();
+  });
+
+  it("settles a spec once its split child is open", () => {
+    expect(settleDelivery(deliveryShape(["kit::spec"]), child)).toEqual({
+      kind: "split",
+      child,
+    });
+  });
+
+  it("settles a retyped task or epic without any child", () => {
+    expect(settleDelivery(deliveryShape(["kit::spec", "kit::task"]), null))
+      .toEqual({ kind: "task" });
+    expect(settleDelivery(deliveryShape(["kit::spec", "kit::epic"]), null))
+      .toEqual({ kind: "epic" });
+  });
+
+  it("never settles a merge request carrying no kit kind", () => {
+    expect(settleDelivery(deliveryShape(["status::draft"]), child)).toBeNull();
+  });
+});
+
+describe("deliveryShapeLogLine", () => {
+  it("names the retyped shape and the merge request it continues on", () => {
+    expect(deliveryShapeLogLine({ kind: "task" }, 5)).toBe(
+      "delivery shape: retyped kit::task; continuing on !5",
+    );
+    expect(deliveryShapeLogLine({ kind: "epic" }, 5)).toBe(
+      "delivery shape: retyped kit::epic; continuing on !5",
+    );
+  });
+
+  it("names a split and the child it continues on", () => {
+    expect(deliveryShapeLogLine({ kind: "split" }, 6)).toBe(
+      "delivery shape: split; continuing on !6",
+    );
+  });
+});
+
+describe("labelEventFromAgentRole", () => {
+  it("matches only the role's own bot identity", () => {
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "bot-scaffolder" } },
+        "scaffolder",
+      ),
+    ).toBe(true);
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "slopkit-integration" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+    expect(
+      labelEventFromAgentRole(
+        { user: { username: "bot-planner" } },
+        "scaffolder",
+      ),
+    ).toBe(false);
+    expect(labelEventFromAgentRole({ user: null }, "scaffolder")).toBe(false);
+  });
+});
+
+describe("scaffolderHandedOff", () => {
+  const startNote = {
+    system: false,
+    author: { username: "bot-scaffolder" },
+    body: "Retyping the spec.\n\n<!-- kit:start-note -->",
+  };
+  const reportNote = {
+    system: false,
+    author: { username: "bot-scaffolder" },
+    body: "Downgraded this spec to kit::task in place.",
+  };
+  const scaffolderLabelEvent = {
+    action: "add",
+    label: { name: "kit::task" },
+    user: { username: "bot-scaffolder" },
+  };
+  const suiteLabelEvent = {
+    action: "add",
+    label: { name: "status::draft" },
+    user: { username: "slopkit-integration" },
+  };
+
+  it("does not end on a start note alone", () => {
+    expect(scaffolderHandedOff([startNote], [])).toBe(false);
+  });
+
+  it("ends on the scaffolder's report note", () => {
+    expect(scaffolderHandedOff([startNote, reportNote], [])).toBe(true);
+  });
+
+  it("ends on a label change the scaffolder made", () => {
+    expect(scaffolderHandedOff([startNote], [scaffolderLabelEvent])).toBe(true);
+  });
+
+  it("ignores a label change by another identity, including the suite's re-kick", () => {
+    expect(scaffolderHandedOff([], [suiteLabelEvent])).toBe(false);
+    expect(
+      scaffolderHandedOff([], [{
+        action: "remove",
+        label: { name: "status::draft" },
+        user: { username: "bot-planner" },
+      }]),
+    ).toBe(false);
+  });
+
+  it("leaves the wait running when the label-event read failed", () => {
+    expect(scaffolderHandedOff([startNote], null)).toBe(false);
+    expect(scaffolderHandedOff([], null)).toBe(false);
+  });
+
+  it("does not count another role's report note", () => {
+    expect(
+      scaffolderHandedOff([{
+        system: false,
+        author: { username: "bot-planner" },
+        body: "Planned.",
+      }], []),
+    ).toBe(false);
+  });
+
+  it("does not read a commit or a session turn as handoff evidence", () => {
+    // Neither is an input: a commit and a session with turns both happen
+    // before the scaffolder has decided the spec's shape.
+    expect(scaffolderHandedOff([], [])).toBe(false);
   });
 });
 
