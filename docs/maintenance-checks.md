@@ -727,6 +727,15 @@ wake stayed silent, so the two cannot disagree about what a turn is. It counts b
 turn produces, assistant text and tool outcomes, so a session that only ran tools is still evidence
 of work.
 
+One wait in the suite does not use this probe. On the draft spec the suite waits for the
+scaffolder's handoff instead: a session with turns, a commit and a start note all appear before the
+scaffolder has sized the spec, so none of them says which shape it chose. The handoff is the
+scaffolder's report note or a label change under its own identity, both newer than the merge request
+when the wait began. The labels read after the handoff then name the delivery path: a merge request
+retyped to `kit::task` or `kit::epic` runs that stage on itself, and one still on `kit::spec` is
+approved, merged and followed to the child its split opens, after a grace for a retype's kind label
+to trail in.
+
 ## Why these live here and not in `docs/checks.md`
 
 `docs/checks.md` covers the commands an author runs before pushing: `npm run lint`,
