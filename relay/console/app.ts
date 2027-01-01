@@ -530,6 +530,27 @@ function positiveInt(value: unknown): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/**
+ * The project and merge request ids a task route names, or null after the
+ * route has answered 400 for the missing one.
+ */
+function changeIdsFrom(
+  ctx: ConsoleContext,
+  values: { projectId?: unknown; iid?: unknown },
+): { projectId: number; iid: number } | null {
+  const projectId = positiveInt(values.projectId);
+  const iid = positiveInt(values.iid);
+  if (projectId === null) {
+    sendJson(ctx.res, 400, { error: "projectId is required" });
+    return null;
+  }
+  if (iid === null) {
+    sendJson(ctx.res, 400, { error: "iid is required" });
+    return null;
+  }
+  return { projectId, iid };
+}
+
 function summarise(runs: SpecRun[], project?: { id: number; path?: string }) {
   return runs.map((run) => ({
     slug: run.slug,
@@ -697,16 +718,12 @@ async function apiTask(
   ctx: ConsoleContext,
   session: ConsoleSession,
 ): Promise<void> {
-  const projectId = positiveInt(ctx.url.searchParams.get("projectId"));
-  const iid = positiveInt(ctx.url.searchParams.get("iid"));
-  if (projectId === null) {
-    sendJson(ctx.res, 400, { error: "projectId is required" });
-    return;
-  }
-  if (iid === null) {
-    sendJson(ctx.res, 400, { error: "iid is required" });
-    return;
-  }
+  const ids = changeIdsFrom(ctx, {
+    projectId: ctx.url.searchParams.get("projectId"),
+    iid: ctx.url.searchParams.get("iid"),
+  });
+  if (!ids) return;
+  const { projectId, iid } = ids;
   try {
     const task = await ctx.deps.collectTask({
       projectId,
@@ -729,17 +746,10 @@ async function apiComment(
     sendJson(ctx.res, 400, { error: "expected a JSON body" });
     return;
   }
-  const projectId = positiveInt(body.projectId);
-  const iid = positiveInt(body.iid);
+  const ids = changeIdsFrom(ctx, body);
+  if (!ids) return;
+  const { projectId, iid } = ids;
   const text = typeof body.body === "string" ? body.body.trim() : "";
-  if (projectId === null) {
-    sendJson(ctx.res, 400, { error: "projectId is required" });
-    return;
-  }
-  if (iid === null) {
-    sendJson(ctx.res, 400, { error: "iid is required" });
-    return;
-  }
   if (!text) {
     sendJson(ctx.res, 400, { error: "a comment needs a body" });
     return;
@@ -775,16 +785,9 @@ async function apiTaskAction(
     sendJson(ctx.res, 400, { error: "expected a JSON body" });
     return;
   }
-  const projectId = positiveInt(body.projectId);
-  const iid = positiveInt(body.iid);
-  if (projectId === null) {
-    sendJson(ctx.res, 400, { error: "projectId is required" });
-    return;
-  }
-  if (iid === null) {
-    sendJson(ctx.res, 400, { error: "iid is required" });
-    return;
-  }
+  const ids = changeIdsFrom(ctx, body);
+  if (!ids) return;
+  const { projectId, iid } = ids;
   if (!isTaskAction(body.action)) {
     sendJson(ctx.res, 400, { error: "unknown action" });
     return;

@@ -35,7 +35,7 @@ export function isTransientHttpStatus(status: number): boolean {
  * `TimeoutError` that carries no status and no network word, so a matcher that
  * only reads the text loses the one kind of stall a retry exists for.
  */
-function isAbortedRequest(error: unknown): boolean {
+export function isAbortedRequest(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   const name = (error as { name?: unknown }).name;
   return name === "TimeoutError" || name === "AbortError";

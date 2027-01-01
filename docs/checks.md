@@ -72,6 +72,7 @@ Some duplicates pass every rule, so they are kept in one file by hand rather tha
 | GitLab REST call shape | `src/gitlab/http.ts` — `gitlabFetch`, `gitlabRead`, `gitlabRequest`, `GitLabCall`, `GitLabApiCall`, `GITLAB_REQUEST_TIMEOUT_MS` | `scripts/request-shape.test.ts`, `src/gitlab/client.test.ts` |
 | GitLab listing pagination | `src/gitlab/http.ts` — `gitlabPages` | `scripts/request-shape.test.ts` |
 | Retrying a transient GitLab read in a nightly report | `src/gitlab/report-read.ts` — `createReportReadRetry`, `isReportRetryableStatus` | `src/gitlab/report-read.test.ts` |
+| Whether an error is a request the shared budget cut off | `src/gitlab/retry.ts` — `isAbortedRequest`, `isTransientGitLabError` | Review |
 | Label names and namespace tests | `src/gitlab/labels.ts` — `KIT`, `STATUS`, `HUMAN`, `isKitLabel`, `isStatusLabel`, `isHumanLabel` | Review |
 | Whether a `kit::docs` MR is in the documenter's merge window | `src/gitlab/labels.ts` — `docsMergeReady` | Review |
 | What counts as a `bot-*` identity | `src/agents/identities.ts` — `isAgentUsername` | Review |

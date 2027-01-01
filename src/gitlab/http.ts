@@ -23,13 +23,13 @@
  */
 import {
   isReportRetryableStatus,
-  isReportTimeout,
   type ReportReadRetry,
   reportFailureText,
   reportReadRetryLine,
   reportReadWaitMs,
   scrubToken,
 } from "./report-read.ts";
+import { isAbortedRequest } from "./retry.ts";
 
 /** The default budget for one request. A call may name its own. */
 export const GITLAB_REQUEST_TIMEOUT_MS = 30_000;
@@ -240,6 +240,41 @@ async function scheduleRetry(
 }
 
 /**
+ * A timed-out attempt's next step: schedule another when the policy allows
+ * one, otherwise mark the policy exhausted and throw the named failure.
+ */
+async function retryTimedOutAttempt(
+  retry: ReportReadRetry,
+  call: string,
+  attempt: number,
+  maxAttempts: number,
+  failure: string,
+): Promise<void> {
+  if (!retry.exhausted && attempt < maxAttempts) {
+    await scheduleRetry(retry, call, attempt, failure);
+    return;
+  }
+  if (!retry.exhausted) retry.exhausted = true;
+  throw new GitLabRequestError(
+    `${call}: ${failure}${attemptsSuffix(attempt)}`,
+    0,
+  );
+}
+
+/** The failure one refused response answers with, carrying the call's prefix. */
+async function failResponse(
+  opts: { error: string; token: string },
+  res: Response,
+): Promise<never> {
+  const body = scrubToken(await res.text(), opts.token);
+  throw new GitLabRequestError(
+    `${opts.error}: ${res.status} ${body}`.trim() +
+      attemptsSuffix(responseAttempts(res)),
+    res.status,
+  );
+}
+
+/**
  * One attempt, as `fetch` sees it. The auth header and budget are built here.
  *
  * `consume` reads whatever part of the answer the caller needs — the body as
@@ -266,17 +301,15 @@ export async function gitlabRead<T>(
     try {
       res = await fetchOnce(opts);
     } catch (error) {
-      if (isReportTimeout(error)) {
-        const failure = reportFailureText(error, opts.token);
-        if (!retry.exhausted && attempt < maxAttempts) {
-          await scheduleRetry(retry, call, attempt, failure);
-          continue;
-        }
-        if (!retry.exhausted) retry.exhausted = true;
-        throw new GitLabRequestError(
-          `${call}: ${failure}${attemptsSuffix(attempt)}`,
-          0,
+      if (isAbortedRequest(error)) {
+        await retryTimedOutAttempt(
+          retry,
+          call,
+          attempt,
+          maxAttempts,
+          reportFailureText(error, opts.token),
         );
+        continue;
       }
       throw new GitLabRequestError(
         `${call}: ${reportFailureText(error, opts.token)}`,
@@ -302,22 +335,20 @@ export async function gitlabRead<T>(
       // A read whose body timed out is a timed-out attempt too: the request
       // never answered the caller, so it gets the same retries and the same
       // call/attempts naming as one that timed out before the headers.
-      if (isReportTimeout(error)) {
-        const failure = reportFailureText(error, opts.token);
+      if (isAbortedRequest(error)) {
         try {
           await res.body?.cancel();
         } catch {
           // The body is already failed; the next attempt starts clean.
         }
-        if (!retry.exhausted && attempt < maxAttempts) {
-          await scheduleRetry(retry, call, attempt, failure);
-          continue;
-        }
-        if (!retry.exhausted) retry.exhausted = true;
-        throw new GitLabRequestError(
-          `${call}: ${failure}${attemptsSuffix(attempt)}`,
-          0,
+        await retryTimedOutAttempt(
+          retry,
+          call,
+          attempt,
+          maxAttempts,
+          reportFailureText(error, opts.token),
         );
+        continue;
       }
       throw error;
     }
@@ -336,16 +367,8 @@ export async function gitlabRequest<T>(
   opts: GitLabRequestOptions,
 ): Promise<T | null> {
   return await gitlabRead(opts, async (res) => {
-    const attempts = responseAttempts(res);
     if (opts.allowStatus?.includes(res.status)) return null;
-    if (!res.ok) {
-      const body = scrubToken(await res.text(), opts.token);
-      throw new GitLabRequestError(
-        `${opts.error}: ${res.status} ${body}`.trim() +
-          attemptsSuffix(attempts),
-        res.status,
-      );
-    }
+    if (!res.ok) await failResponse(opts, res);
     if (opts.parse === "none" || res.status === 204) return null;
     return await res.json() as T;
   });
@@ -396,16 +419,8 @@ export async function gitlabPages<T>(
       path: `${opts.path}${joiner}${pageParam}=${page}`,
       error: opts.error,
     }, async (res) => {
-      const attempts = responseAttempts(res);
       if (opts.allowStatus?.includes(res.status)) return { kind: "allowed" };
-      if (!res.ok) {
-        const body = scrubToken(await res.text(), opts.token);
-        throw new GitLabRequestError(
-          `${opts.error}: ${res.status} ${body}`.trim() +
-            attemptsSuffix(attempts),
-          res.status,
-        );
-      }
+      if (!res.ok) await failResponse(opts, res);
       const body = await res.json() as unknown;
       // A 200 with something other than a list is a read this walk cannot
       // use; throwing keeps the call's prefix instead of dying inside a
