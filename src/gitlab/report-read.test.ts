@@ -506,3 +506,186 @@ describe("the nightly reports take the retry rule from the shared read path", ()
     }
   });
 });
+
+describe("a report read retries a timeout while the response body is arriving", () => {
+  /** A response whose body hangs until the attempt's signal aborts. */
+  function hangingBody(signal: AbortSignal | undefined): Response {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        signal?.addEventListener("abort", () => {
+          const reason: unknown = signal.reason;
+          controller.error(
+            reason instanceof Error ? reason : new Error("aborted"),
+          );
+        });
+      },
+    });
+    return new Response(stream, {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  it("retries a body-read timeout under a fresh signal and lets the read finish", async () => {
+    const { retry, lines, waits } = policy();
+    const signals: AbortSignal[] = [];
+    let calls = 0;
+    const fetchFn = ((_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      const signal = init?.signal ?? undefined;
+      if (signal) signals.push(signal);
+      return Promise.resolve(
+        calls === 1 ? hangingBody(signal) : json({ ok: true }),
+      );
+    }) as typeof fetch;
+
+    const body = await gitlabRequest<{ ok: boolean }>({
+      apiUrl: API_URL,
+      token: TOKEN,
+      path: "/projects/1",
+      error: "get project",
+      timeoutMs: 10,
+      fetchFn,
+      retry,
+    });
+
+    expect(body).toEqual({ ok: true });
+    expect(calls).toBe(2);
+    expect(signals).toHaveLength(2);
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+    expect(signals[1]).not.toBe(signals[0]);
+    expect(waits).toEqual([2_500]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("get project");
+    expect(lines[0]).toContain("attempt 1/3");
+    expect(lines[0]).toContain("aborted due to timeout");
+    expect(lines[0]).toContain("waiting 2500ms");
+  });
+
+  it("names call, attempts and last failure when the body times out every time", async () => {
+    const { retry, lines, waits } = policy();
+    let calls = 0;
+    const fetchFn = ((_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      return Promise.resolve(hangingBody(init?.signal ?? undefined));
+    }) as typeof fetch;
+
+    await expect(
+      gitlabRequest({
+        apiUrl: API_URL,
+        token: TOKEN,
+        path: "/projects/1",
+        error: "get project",
+        timeoutMs: 5,
+        fetchFn,
+        retry,
+      }),
+    ).rejects.toThrow(
+      /get project: The operation was aborted due to timeout \(after 3 attempts\)/,
+    );
+    expect(calls).toBe(3);
+    expect(waits).toEqual([2_500, 8_500]);
+    expect(lines).toHaveLength(2);
+  });
+
+  it("retries a timed-out page body and a timed-out token-column body", async () => {
+    const pagePolicy = policy();
+    let pageCalls = 0;
+    const pageFetch = (async () => {
+      pageCalls += 1;
+      if (pageCalls === 1) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(timeoutError());
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return json([]);
+    }) as unknown as typeof fetch;
+    const page = await gitlabPages<{ id: number }>({
+      apiUrl: API_URL,
+      token: TOKEN,
+      path: "/projects",
+      pageSize: 100,
+      error: "list projects",
+      fetchFn: pageFetch,
+      retry: pagePolicy.retry,
+    });
+    expect(page.items).toEqual([]);
+    expect(pageCalls).toBe(2);
+    expect(pagePolicy.lines[0]).toContain("list projects");
+    expect(pagePolicy.lines[0]).toContain("attempt 1/3");
+
+    const accessPolicy = policy();
+    let accessCalls = 0;
+    const accessFetch = (async () => {
+      accessCalls += 1;
+      if (accessCalls === 1) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(timeoutError());
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return json({ id: 7 });
+    }) as unknown as typeof fetch;
+    const answer = await accessGet(
+      { apiUrl: API_URL, token: TOKEN, fetchFn: accessFetch, retry: accessPolicy.retry },
+      "/groups/slopkit/variables/KIT_TOKEN",
+    );
+    expect(answer).toEqual({ status: 200, json: { id: 7 }, attempts: 2 });
+    expect(accessCalls).toBe(2);
+    expect(accessPolicy.waits).toEqual([2_500]);
+    expect(accessPolicy.lines[0]).toContain(
+      "GET /groups/slopkit/variables/KIT_TOKEN",
+    );
+  });
+
+  it("retries a timed-out notes body through the report client", async () => {
+    const { retry, lines, waits } = policy();
+    let calls = 0;
+    const fetchFn = (async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.error(timeoutError());
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return json([{
+        id: 1,
+        body: "work done",
+        system: false,
+        created_at: "2026-01-01T09:00:00Z",
+      }]);
+    }) as unknown as typeof fetch;
+    const client = createGitLabClient({
+      apiUrl: API_URL,
+      projectId: "1",
+      token: TOKEN,
+      fetchFn,
+      retry,
+    });
+
+    const notes = await client.listMrNotesSince(
+      9,
+      "2025-12-31T00:00:00Z",
+    );
+    expect(notes).toHaveLength(1);
+    expect(calls).toBe(2);
+    expect(waits).toEqual([2_500]);
+    expect(lines[0]).toContain("list notes on !9");
+    expect(lines[0]).toContain("attempt 1/3");
+  });
+});

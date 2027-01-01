@@ -8,8 +8,8 @@
  */
 import {
   attemptsSuffix,
-  gitlabFetch,
   gitlabPages,
+  gitlabRead,
   responseAttempts,
   type GitLabApiCall,
 } from "../gitlab/http.ts";
@@ -22,18 +22,19 @@ export async function accessGet(
   call: AccessCall,
   path: string,
 ): Promise<{ status: number; json: unknown; attempts: number }> {
-  const res = await gitlabFetch({ ...call, path });
-  const attempts = responseAttempts(res);
-  const text = await res.text();
-  let json: unknown = null;
-  if (text) {
-    try {
-      json = JSON.parse(text);
-    } catch {
-      // non-JSON body
+  return await gitlabRead({ ...call, path }, async (res) => {
+    const attempts = responseAttempts(res);
+    const text = await res.text();
+    let json: unknown = null;
+    if (text) {
+      try {
+        json = JSON.parse(text);
+      } catch {
+        // non-JSON body
+      }
     }
-  }
-  return { status: res.status, json, attempts };
+    return { status: res.status, json, attempts };
+  });
 }
 
 /**

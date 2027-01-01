@@ -109,7 +109,13 @@ export function reportReadRetryLine(input: {
 /** Remove a credential from text that is about to be logged or thrown. */
 export function scrubToken(text: string, token: string): string {
   if (!token) return text;
-  return text.split(token).join("[redacted]");
+  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Only a standalone token, so a one-character fixture token cannot rewrite
+  // every word of an error message.
+  return text.replace(
+    new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "g"),
+    "[redacted]",
+  );
 }
 
 /** One failure's text for a trace line, never carrying the credential. */

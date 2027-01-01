@@ -6,6 +6,9 @@
  * a shape that only hands back a parsed body would push the rest back into
  * copies:
  *
+ * - `gitlabRead` runs one attempt, reading the headers and whatever body the
+ *   caller needs, so a timeout while the body is arriving is retried and named
+ *   like one before the headers.
  * - `gitlabFetch` answers the raw `Response` — a page walk that must read
  *   `x-next-page`, a trace read bounded by `content-range`, a probe that reads
  *   the status only, an upload whose body is `FormData`, and a caller that
@@ -13,9 +16,9 @@
  * - `gitlabRequest` answers the parsed body, or throws the named failure.
  * - `gitlabPages` answers every page of one listing.
  *
- * All three build the request through `gitlabFetch`, so the credential header,
- * the timeout and the failure text are one edit. A nightly report opts into
- * `retry` on its reads; no other caller passes it, and a non-GET is never
+ * All of them build the request through one attempt helper, so the credential
+ * header, the timeout and the failure text are one edit. A nightly report opts
+ * into `retry` on its reads; no other caller passes it, and a non-GET is never
  * retried even when it is present.
  */
 import {
@@ -237,22 +240,22 @@ async function scheduleRetry(
 }
 
 /**
- * One request, as `fetch` sees it. The auth header and budget are built here.
+ * One attempt, as `fetch` sees it. The auth header and budget are built here.
  *
- * With a `ReportReadRetry` on a GET, a timeout or `429`/`502`/`503`/`504` is
- * attempted again with a fresh request budget until the policy's attempts are
- * spent. A transient response that outlives the attempts is returned as it is
- * (the caller decides whether it throws or reads its status), and a timeout
- * that outlives them throws a failure that names the call and the attempts.
+ * `consume` reads whatever part of the answer the caller needs — the body as
+ * well as the response — so a timeout while the body is being read is the same
+ * timed-out attempt as one before the headers, retried under a fresh request
+ * budget and named with the call and attempts when it gives up.
  */
-export async function gitlabFetch(
+export async function gitlabRead<T>(
   opts: GitLabFetchOptions,
-): Promise<Response> {
+  consume: (res: Response, attempts: number) => Promise<T>,
+): Promise<T> {
   const method = (opts.method ?? "GET").toUpperCase();
   const retry = method === "GET" ? opts.retry : undefined;
   if (!retry) {
     const res = await fetchOnce(opts);
-    return recordAttempts(res, 1);
+    return await consume(res, 1);
   }
   const call = opts.error ?? `${method} ${opts.path}`;
   const maxAttempts = retry.exhausted ? 1 : retry.attempts;
@@ -280,41 +283,72 @@ export async function gitlabFetch(
         0,
       );
     }
-    if (res.ok) return recordAttempts(res, attempt);
-    if (isReportRetryableStatus(res.status)) {
-      if (!retry.exhausted && attempt < maxAttempts) {
-        const failure = statusFailure(res);
+    const retryableStatus = !res.ok && isReportRetryableStatus(res.status);
+    if (retryableStatus && !retry.exhausted && attempt < maxAttempts) {
+      const failure = statusFailure(res);
+      try {
+        await res.body?.cancel();
+      } catch {
+        // The body of a retried answer is discarded either way.
+      }
+      await scheduleRetry(retry, call, attempt, failure);
+      continue;
+    }
+    if (retryableStatus && !retry.exhausted) retry.exhausted = true;
+    recordAttempts(res, attempt);
+    try {
+      return await consume(res, attempt);
+    } catch (error) {
+      // A read whose body timed out is a timed-out attempt too: the request
+      // never answered the caller, so it gets the same retries and the same
+      // call/attempts naming as one that timed out before the headers.
+      if (isReportTimeout(error)) {
+        const failure = reportFailureText(error, opts.token);
         try {
           await res.body?.cancel();
         } catch {
-          // The body of a retried answer is discarded either way.
+          // The body is already failed; the next attempt starts clean.
         }
-        await scheduleRetry(retry, call, attempt, failure);
-        continue;
+        if (!retry.exhausted && attempt < maxAttempts) {
+          await scheduleRetry(retry, call, attempt, failure);
+          continue;
+        }
+        if (!retry.exhausted) retry.exhausted = true;
+        throw new GitLabRequestError(
+          `${call}: ${failure}${attemptsSuffix(attempt)}`,
+          0,
+        );
       }
-      if (!retry.exhausted) retry.exhausted = true;
-      return recordAttempts(res, attempt);
+      throw error;
     }
-    return recordAttempts(res, attempt);
   }
+}
+
+/** One request's headers, before its body is read. */
+export async function gitlabFetch(
+  opts: GitLabFetchOptions,
+): Promise<Response> {
+  return await gitlabRead(opts, (res) => Promise.resolve(res));
 }
 
 /** One request, with the body parsed and a failure that names the call. */
 export async function gitlabRequest<T>(
   opts: GitLabRequestOptions,
 ): Promise<T | null> {
-  const res = await gitlabFetch(opts);
-  const attempts = responseAttempts(res);
-  if (opts.allowStatus?.includes(res.status)) return null;
-  if (!res.ok) {
-    const body = scrubToken(await res.text(), opts.token);
-    throw new GitLabRequestError(
-      `${opts.error}: ${res.status} ${body}`.trim() + attemptsSuffix(attempts),
-      res.status,
-    );
-  }
-  if (opts.parse === "none" || res.status === 204) return null;
-  return await res.json() as T;
+  return await gitlabRead(opts, async (res) => {
+    const attempts = responseAttempts(res);
+    if (opts.allowStatus?.includes(res.status)) return null;
+    if (!res.ok) {
+      const body = scrubToken(await res.text(), opts.token);
+      throw new GitLabRequestError(
+        `${opts.error}: ${res.status} ${body}`.trim() +
+          attemptsSuffix(attempts),
+        res.status,
+      );
+    }
+    if (opts.parse === "none" || res.status === 204) return null;
+    return await res.json() as T;
+  });
 }
 
 /**
@@ -349,7 +383,10 @@ export async function gitlabPages<T>(
   const pageParam = opts.pageParam ?? "page";
   const joiner = opts.path.includes("?") ? "&" : "?";
   for (;;) {
-    const res = await gitlabFetch({
+    const outcome = await gitlabRead<
+      | { kind: "allowed" }
+      | { kind: "page"; res: Response; batch: T[] }
+    >({
       apiUrl: opts.apiUrl,
       token: opts.token,
       authScheme: opts.authScheme,
@@ -358,31 +395,36 @@ export async function gitlabPages<T>(
       ...(opts.retry ? { retry: opts.retry } : {}),
       path: `${opts.path}${joiner}${pageParam}=${page}`,
       error: opts.error,
+    }, async (res) => {
+      const attempts = responseAttempts(res);
+      if (opts.allowStatus?.includes(res.status)) return { kind: "allowed" };
+      if (!res.ok) {
+        const body = scrubToken(await res.text(), opts.token);
+        throw new GitLabRequestError(
+          `${opts.error}: ${res.status} ${body}`.trim() +
+            attemptsSuffix(attempts),
+          res.status,
+        );
+      }
+      const body = await res.json() as unknown;
+      // A 200 with something other than a list is a read this walk cannot
+      // use; throwing keeps the call's prefix instead of dying inside a
+      // spread.
+      if (!Array.isArray(body)) {
+        throw new GitLabRequestError(
+          `${opts.error}: expected a page of rows, got ${
+            body === null ? "null" : typeof body
+          }`,
+          res.status,
+        );
+      }
+      return { kind: "page", res, batch: body as T[] };
     });
-    const attempts = responseAttempts(res);
-    if (opts.allowStatus?.includes(res.status)) {
+    if (outcome.kind === "allowed") {
       return { items, pages, truncated };
     }
-    if (!res.ok) {
-      const body = scrubToken(await res.text(), opts.token);
-      throw new GitLabRequestError(
-        `${opts.error}: ${res.status} ${body}`.trim() + attemptsSuffix(attempts),
-        res.status,
-      );
-    }
+    const { res, batch } = outcome;
     pages++;
-    const body = await res.json() as unknown;
-    // A 200 with something other than a list is a read this walk cannot use;
-    // throwing keeps the call's prefix instead of dying inside a spread.
-    if (!Array.isArray(body)) {
-      throw new GitLabRequestError(
-        `${opts.error}: expected a page of rows, got ${
-          body === null ? "null" : typeof body
-        }`,
-        res.status,
-      );
-    }
-    const batch = body as T[];
     items.push(...batch);
     const servedPerPage = Number(res.headers.get("x-per-page"));
     const pageSize = Number.isInteger(servedPerPage) && servedPerPage > 0
