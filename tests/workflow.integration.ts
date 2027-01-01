@@ -63,6 +63,7 @@ import {
   scaffolderHandedOff,
   settleDelivery,
   type CommitLike,
+  type HandoffSnapshot,
   type LabelEventLike,
   type NoteLike,
   type QuestionFinding,
@@ -685,6 +686,7 @@ async function waitForScaffolderHandoff(
   mrIid: number,
   mrId: number,
 ): Promise<void> {
+  let snapshot: HandoffSnapshot | null = null;
   await waitFor(
     `bot-scaffolder handoff on !${mrIid}`,
     async () => {
@@ -692,7 +694,17 @@ async function waitForScaffolderHandoff(
         `/projects/${projectId}/merge_requests/${mrIid}/notes?per_page=100&sort=desc`,
       );
       const labelEvents = await readLabelEvents(projectId, mrIid);
-      return scaffolderHandedOff(notes, labelEvents) ? true : null;
+      if (snapshot === null) {
+        // The first answer is the baseline: history already on the merge
+        // request predates this wait.
+        if (labelEvents === null) return null;
+        snapshot = {
+          noteId: notes.reduce((max, note) => Math.max(max, note.id ?? 0), 0),
+          labelEventCount: labelEvents.length,
+        };
+        return null;
+      }
+      return scaffolderHandedOff(notes, labelEvents, snapshot) ? true : null;
     },
     AGENT_WAIT_MS,
     roleWaitOptions(projectId, mrIid, "scaffolder", "handoff"),
@@ -700,19 +712,24 @@ async function waitForScaffolderHandoff(
   await recordRigSessionIfConfigured(projectId, mrIid, "scaffolder", mrId);
 }
 
+/** Time a retype's kind label gets to land after the handoff note. */
+const SHAPE_GRACE_MS = 30_000;
+
 /**
  * Wait for the handoff merge request's delivery shape to settle.
  *
- * The labels are read after the handoff, so a retype's kind label is already
- * there. A merge request still on `kit::spec` settles only once its split
- * child is open: the handoff note can land before a retype's label change, and
- * approving a spec that is still settling is the failure this wait replaces.
+ * The labels are read after the handoff, so a retype's kind label is normally
+ * already there. A merge request still on `kit::spec` waits a bounded grace
+ * for the kind label to trail in before it is taken as the split path, which
+ * approves, merges and waits for the child as before because the scaffolder
+ * opens split children only after the spec merges.
  */
 async function waitForDeliveryShape(
   projectId: number,
   mrIid: number,
 ): Promise<SettledDelivery> {
   let lastLabels: string[] = [];
+  let specSeenAt: number | null = null;
   try {
     return await waitFor(
       `delivery shape of !${mrIid}`,
@@ -722,10 +739,14 @@ async function waitForDeliveryShape(
         );
         lastLabels = mr.labels ?? [];
         const shape = deliveryShape(lastLabels);
-        const splitChild = shape?.kind === "split"
-          ? pickSplitChildMr(await listOpenedMrs(projectId), mrIid)
-          : null;
-        return settleDelivery(shape, splitChild);
+        if (shape?.kind === "split") specSeenAt ??= Date.now();
+        return settleDelivery(shape, {
+          splitChild: shape?.kind === "split"
+            ? pickSplitChildMr(await listOpenedMrs(projectId), mrIid)
+            : null,
+          specWaitMs: specSeenAt === null ? 0 : Date.now() - specSeenAt,
+          graceMs: SHAPE_GRACE_MS,
+        });
       },
       AGENT_WAIT_MS,
       { onTimeout: () => dumpRelayEvents(projectId) },
@@ -1350,7 +1371,9 @@ Add \`hello.txt\` at the repository root with the exact contents \`hello\`.
       `  ${
         deliveryShapeLogLine(
           shape,
-          shape.kind === "split" ? shape.child.iid : specMr.iid,
+          shape.kind === "split" && shape.child
+            ? shape.child.iid
+            : specMr.iid,
         )
       }`,
     );

@@ -111,27 +111,46 @@ export function deliveryShape(labels: readonly string[]): DeliveryShape | null {
 
 /**
  * A settled delivery shape: a retyped work item continues on its own merge
- * request, while a split names the child merge request it continues on.
+ * request, while a split continues through its spec merge request and then the
+ * child merge request opened after the merge.
  */
 export type SettledDelivery =
   | { kind: "task" }
   | { kind: "epic" }
-  | { kind: "split"; child: MrLike };
+  | { kind: "split"; child: MrLike | null };
+
+export type SettleDeliveryOptions = {
+  /** The split child already opened, if any. */
+  splitChild: MrLike | null;
+  /** Time since the first read that showed only `kit::spec`. */
+  specWaitMs: number;
+  /**
+   * Grace given to a retype's kind label, which can trail the handoff note,
+   * before the spec path is taken.
+   */
+  graceMs: number;
+};
 
 /**
- * Settle a shape against the split children that are open.
+ * Settle a delivery shape from the labels read after the handoff.
  *
- * A merge request still on `kit::spec` with no opened child has not settled:
- * the handoff note can land before a retype's label change, and taking the
- * split path on that read approves and merges a merge request being retyped.
+ * A retype's kind label can trail the handoff note, so a merge request still
+ * on `kit::spec` waits out a bounded grace for the kind label before it is
+ * taken as the split path. A split cannot be settled by requiring its child to
+ * be open first: the scaffolder opens split children only after the spec
+ * merges, so the split path is approve, merge, then wait for the child as
+ * before.
  */
 export function settleDelivery(
   shape: DeliveryShape | null,
-  splitChild: MrLike | null,
+  options: SettleDeliveryOptions,
 ): SettledDelivery | null {
   if (shape === null) return null;
   if (shape.kind !== "split") return shape;
-  return splitChild ? { kind: "split", child: splitChild } : null;
+  if (options.splitChild) return { kind: "split", child: options.splitChild };
+  return options.specWaitMs >= options.graceMs
+    ? { kind: "split", child: null }
+    : null;
 }
 
 /**
@@ -194,22 +213,40 @@ export function labelEventFromAgentRole(
 }
 
 /**
+ * What was already on the merge request when the scaffolder wait began. A
+ * handoff has to be newer than the snapshot, so an earlier turn's report note
+ * or label change cannot end a later wait.
+ */
+export type HandoffSnapshot = {
+  /** Highest note id already on the merge request, or 0 when there were none. */
+  noteId: number;
+  /** Number of label events already on the merge request. */
+  labelEventCount: number;
+};
+
+/**
  * Did the scaffolder hand off a draft spec?
  *
  * It hands off with its report note (never the start note posted before the
- * read) or by changing a label under its own identity. A commit and a session
- * with turns appear before the role has decided the spec's shape, so neither
- * is an input here. The suite's re-kick rewrites status labels under another
- * identity, so it never matches; an unreadable label-event history yields no
- * label evidence and leaves the wait running.
+ * read) or by changing a label under its own identity, both newer than the
+ * snapshot taken when the wait began. A commit and a session with turns appear
+ * before the role has decided the spec's shape, so neither is an input here.
+ * The suite's re-kick rewrites status labels under another identity, so it
+ * never matches; an unreadable label-event history yields no label evidence
+ * and leaves the wait running.
  */
 export function scaffolderHandedOff(
   notes: readonly NoteLike[],
   labelEvents: readonly LabelEventLike[] | null,
+  snapshot: HandoffSnapshot,
 ): boolean {
-  if (notes.some((note) => isAgentReportNote(note, "scaffolder"))) return true;
+  const report = notes.some((note) =>
+    isAgentReportNote(note, "scaffolder") &&
+    noteAfter(note, snapshot.noteId) !== undefined
+  );
+  if (report) return true;
   if (labelEvents === null) return false;
-  return labelEvents.some((event) =>
+  return labelEvents.slice(snapshot.labelEventCount).some((event) =>
     labelEventFromAgentRole(event, "scaffolder")
   );
 }
