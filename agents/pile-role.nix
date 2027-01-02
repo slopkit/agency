@@ -18,6 +18,7 @@
       layers.deepseek
       layers.unslop
       layers.pile-roles
+      layers.rust-cache
     ];
   };
 }

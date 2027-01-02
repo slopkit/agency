@@ -2,7 +2,8 @@
 # flue+git) + memory (mem's: the mem service and `ask`) + ask (smartass's: questions
 # about the products' docs) + slopkit-feedback (Mob,
 # active only for projects in KIT_FEEDBACK_PROJECTS: the relay forwards the
-# key to those alone).
+# key to those alone) + rust-cache (reads the Rust work that CI compiled; the
+# token is absent for hosted tenants).
 { role, description }:
 { layers, ... }:
 let
@@ -24,6 +25,7 @@ in
       layers.memory
       layers.ask
       layers.slopkit-feedback
+      layers.rust-cache
     ];
     services.flue.env.FLUE_AGENT_MODULE = "/lib/node_modules/@slopkit/agency/src/agents/${role}.ts";
     # Rig's Flue server stops a run once its model calls cost this much (USD),

@@ -8,7 +8,7 @@ GitLab and GitHub work as before. Nothing here changes them.
 
 Pile needs a Rig (`[rig]` in its `docs/server.md`), and its token for that Rig has to allow the five images: `rig token mint … --agent agency-pile-planner --agent agency-pile-developer --agent agency-pile-reviewer --agent agency-pile-tester --agent agency-pile-documenter`. The images of a token cannot be changed later. That token also carries the key of the model, because a session gets only what its token has: `rig token secrets set <id> DEEPSEEK_API_KEY < key`, or the key of the model you choose. A session that was started before does not get it; start another Thread.
 
-The tester builds what it tries. If your Rust projects share compiled work through [mbx](https://mbx.en.dev), give the token a second secret, `MBX_CACHE_TOKEN`, that may only read that cache. The image hands it to the tester alone, and the project's dev environment has to use it. Everything else works without it.
+If your Rust projects share compiled work through [mbx](https://mbx.en.dev), give the token a second secret, `MBX_CACHE_TOKEN`, that may only read that cache. Every role gets it, and the project's dev environment has to use it. Rig has to let the five images reach the cache when its address is private. Everything else works without it.
 
 ```sh
 pile login https://pile.example.com
