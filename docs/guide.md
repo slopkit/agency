@@ -339,10 +339,13 @@ operator-requested wake is distinguishable from a person's comment after the fac
 
 Every `agency-<role>` image composes the agency layer, which ships the text tools the agent
 scripts and docs call: `sed`, `awk`, `diff`, `rg` and `glab`, on top of what the flue and git
-layers provide. `scripts/wait-ci.sh` needs `glab`, and `memory_grep` takes its `rg` path instead
-of the grep fallback. The `agency-session-tools` flake check asserts all five resolve in the
+layers provide; `ps`, `pkill`, `getent`, `file` and `tar` come from Rig's base layer. `scripts/wait-ci.sh` needs `glab`, and `memory_grep` takes its `rg` path instead
+of the grep fallback. The `agency-session-tools` flake check asserts all of them resolve in the
 `developer` and `steward` roots, and `flake-checks` runs it on MRs that touch `layers/`, `agents/`
 or the flake. Dropping one fails CI, not a live session.
+
+Git in a role's shell commits as the role's bot: the image sets `GIT_CONFIG_SYSTEM` to a config with
+its name and address. It has the lowest priority, so a repository's own settings win.
 
 ## Layout
 

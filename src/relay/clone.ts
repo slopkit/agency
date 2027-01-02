@@ -13,14 +13,24 @@ export type JobCloneTarget = {
  * Roles whose workdir needs the full history.
  *
  * The janitor reads history as part of its job: blame, deleted code, and how
- * an abstraction grew all need the parent commits. The reviewer, developer
- * and documenter diff the MR against its target (`git diff
- * origin/<target>...HEAD`), and the developer merges the target in to resolve
- * a conflict. Rig's default clone is `--depth 1 --branch <source>`, which has
- * neither the target branch nor a merge base: a reviewer on it saw
- * `fatal: bad revision 'HEAD~1'` and read the whole tree as the diff.
+ * an abstraction grew all need the parent commits. The others compare the MR
+ * with its target (`git diff origin/<target>...HEAD`), and the developer merges
+ * the target in to resolve a conflict. Rig's default clone is `--depth 1
+ * --branch <source>`, which has neither the target branch nor a merge base: a
+ * reviewer on it saw `fatal: bad revision 'HEAD~1'` and read the whole tree as
+ * the diff, and nearly every tester began with a failed diff. The steward,
+ * indexer and operator work on no MR.
  */
-const FULL_HISTORY_ROLES = new Set(["janitor", "reviewer", "developer", "documenter"]);
+const FULL_HISTORY_ROLES = new Set([
+  "developer",
+  "documenter",
+  "guardian",
+  "janitor",
+  "planner",
+  "reviewer",
+  "scaffolder",
+  "tester",
+]);
 
 /**
  * Clone depth for a role's workdir, or `undefined` for the runtime default.
