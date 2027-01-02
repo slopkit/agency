@@ -4,7 +4,14 @@
  *
  *   node --experimental-strip-types scripts/report-stalled-merges.ts \
  *     [--min-age-hours 24] [--lane-min-age-hours 12] \
- *     [--project slopkit/agency] [--no-issue]
+ *     [--project slopkit/agency | --all-enrolled] [--no-issue]
+ *
+ * `--all-enrolled` reports on every project the token can see with
+ * `.slopkit/config.ts` on its default branch (the relay's own enrolment rule,
+ * `listEnrolledGitLabProjects`), one project after another, each with its own
+ * tracker issue, ledger and re-drive cap. One project that cannot be read is
+ * named and the rest still run; the job then exits non-zero with
+ * `projects=… failed=…`.
  *
  * Two questions, one ledger. The first is the stranded-merge lane: approved,
  * and no step left that would merge it. The second is the lane that never
@@ -85,6 +92,10 @@ import {
 } from "../src/integration/unstarted-lanes.ts";
 import { isStatusLabel } from "../src/gitlab/labels.ts";
 import { flagValue } from "../src/util/cli-args.ts";
+import {
+  listEnrolledGitLabProjects,
+  type EnrolledProject,
+} from "../src/scheduler/gitlab-projects.ts";
 import { utcDay } from "../src/util/day.ts";
 import {
   nextAttempts,
@@ -226,6 +237,12 @@ async function latestPipeline(
  * issue would come back through the sync path instead of being ignored.
  */
 const STALL_LABEL = "kit::stalled-merges";
+
+/**
+ * The integration suite's throwaway projects: enrolled for a run, never
+ * agentic CI (`AGENTS.md`), so no report of theirs is worth an issue.
+ */
+const TEST_NAMESPACE = "slopkit/dev-agency";
 
 /**
  * Ensure the label exists before the issue that carries it.
@@ -439,6 +456,7 @@ export async function main({
   const fileIssue = !args.includes("--no-issue");
   const mentionMembers = !args.includes("--no-mentions") &&
     env.GITLAB_MENTIONS !== "false";
+  const allEnrolled = args.includes("--all-enrolled");
   const project = flagValue(args, "project") || env.GITLAB_PROJECT ||
     env.CI_PROJECT_PATH || "";
 
@@ -446,9 +464,9 @@ export async function main({
     logError("ERROR: GITLAB_TOKEN or GITLAB_GROUP_ACCESS_TOKEN not set");
     return 1;
   }
-  if (!project) {
+  if (!allEnrolled && !project) {
     logError(
-      "ERROR: pass --project <path> or set GITLAB_PROJECT (CI sets CI_PROJECT_PATH)",
+      "ERROR: pass --project <path>, --all-enrolled or set GITLAB_PROJECT (CI sets CI_PROJECT_PATH)",
     );
     return 1;
   }
@@ -460,7 +478,92 @@ export async function main({
     logError("ERROR: --lane-min-age-hours must be a number >= 0");
     return 1;
   }
+  const run: ProjectRun = {
+    api,
+    token,
+    minAgeHours,
+    laneMinAgeHours,
+    fileIssue,
+    mentionMembers,
+    env,
+    log,
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(sleep ? { sleep } : {}),
+    ...(random ? { random } : {}),
+  };
+  if (!allEnrolled) {
+    // The numeric id, never `--project`: the relay names the session
+    // `agency-<projectId>-<iid>-<role>`, so a path here would wake a session no
+    // run ever had. A pipeline always has `CI_PROJECT_ID`; a hand run without it
+    // says it cannot act instead of guessing.
+    return await reportProject(run, project, (env.CI_PROJECT_ID || "").trim());
+  }
 
+  // Every project the relay wakes roles in, not only the one the job runs in:
+  // a wake lost in another project (rig!282, ui!73) had nothing to find it.
+  let projects: EnrolledProject[];
+  try {
+    projects = (await listEnrolledGitLabProjects({
+      apiUrl: api,
+      token,
+      ...(fetchImpl ? { fetchFn: fetchImpl } : {}),
+    })).filter((p) => !p.path.startsWith(`${TEST_NAMESPACE}/`));
+  } catch (error) {
+    logError(`ERROR: enrolled projects unreadable: ${errorMessage(error)}`);
+    return 1;
+  }
+  const failed: string[] = [];
+  for (const enrolled of projects) {
+    log(`report-stalled-merges: project ${enrolled.path} (${enrolled.id})`);
+    try {
+      await reportProject(run, enrolled.path, enrolled.id);
+    } catch (error) {
+      // One unreadable project costs its own report, not the others'.
+      logError(`ERROR: ${enrolled.path}: ${errorMessage(error)}`);
+      failed.push(enrolled.path);
+    }
+  }
+  log(`report-stalled-merges: projects=${projects.length} failed=${failed.length}`);
+  return failed.length ? 1 : 0;
+}
+
+/** What every project's report shares: the flags, the endpoint, the seams. */
+type ProjectRun = {
+  api: string;
+  token: string;
+  minAgeHours: number;
+  laneMinAgeHours: number;
+  fileIssue: boolean;
+  mentionMembers: boolean;
+  env: Record<string, string | undefined>;
+  log: (...args: unknown[]) => void;
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  random?: () => number;
+};
+
+/**
+ * One project's report, ledger and re-drive. The cap, the ledger and the
+ * tracker issue are the project's own, so a busy project cannot spend
+ * another's night.
+ */
+async function reportProject(
+  {
+    api,
+    token,
+    minAgeHours,
+    laneMinAgeHours,
+    fileIssue,
+    mentionMembers,
+    env,
+    log,
+    fetchImpl,
+    sleep,
+    random,
+  }: ProjectRun,
+  project: string,
+  relayProject: string,
+): Promise<number> {
   const retry = createReportReadRetry({
     log: (line) => log(line),
     ...(sleep ? { sleep } : {}),
@@ -572,11 +675,6 @@ export async function main({
   reportRedrivePlan(plan, (line) => log(line));
   const endpoint = redriveEndpoint(env.KIT_WEBHOOK_URL);
   const relayToken = (env.KIT_WEBHOOK_TOKEN || "").trim();
-  // The numeric id, never `--project`: the relay names the session
-  // `agency-<projectId>-<iid>-<role>`, so a path here would wake a session no run
-  // ever had. A pipeline always has `CI_PROJECT_ID`; a hand run without it says
-  // it cannot act instead of guessing.
-  const relayProject = (env.CI_PROJECT_ID || "").trim();
   const cannotAct = endpoint === null
     ? "relay URL unset or carries no hook path (KIT_WEBHOOK_URL)"
     : !relayToken

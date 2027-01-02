@@ -154,8 +154,12 @@ red stays with `steward-page`, which is the only job that sees the whole half ho
 ## Stalled merges
 
 `stalled-merges` runs `node --experimental-strip-types scripts/report-stalled-merges.ts
---min-age-hours 24 --lane-min-age-hours 12`. It reads the project's open merge requests and asks two
-questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`,
+--all-enrolled --min-age-hours 24 --lane-min-age-hours 12`. It reports on every project its token can
+see with `.slopkit/config.ts` (or `.mjs`) on the default branch, the relay's own enrolment rule,
+leaving out the integration suite's `slopkit/dev-agency/*`. Each project gets its own tracker issue,
+ledger and re-drive cap, one after another; a project it cannot read is named, the others still run,
+and the job exits non-zero with `projects=… failed=…`. For each project it reads the open merge
+requests and asks two questions about work MRs (`kit::docs`, `kit::task`, `kit::epic`, `kit::spec`, `kit::protector`,
 `kit::refactor`):
 
 1. **Is the merge stranded?** The MR sits at `status::approved` or `status::deploy-approved` where

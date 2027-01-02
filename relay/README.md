@@ -219,12 +219,37 @@ how often the relay tried.
 - The forge read that names the clone waits like the preflight read does, up to ten minutes.
 - The tries are counted per wake, so an outage interrupted by other errors does not start the waits
   anew.
-- The waits live in the relay's memory. When the relay is told to stop, it ends the waits for the
-  runtime and for the clone read, starts no new one, and posts the failure note of every such wake
-  that owes one. A wake still in its preflight read is not covered.
+- The waits live in the relay's memory. When the relay is told to stop, it first waits for its
+  dispatches (see *When the relay restarts* below); at the bound it ends the waits for the runtime
+  and for the clone read, starts no new one, and posts the failure note of every such wake that owes
+  one.
 - **Known gap:** a wake is not checked again before a late try. A merge request merged or closed
   during the outage can still get one session for it; the role finds the merge request closed and
   stops.
+
+#### When the relay restarts
+
+The webhook is answered before the dispatch, so once GitLab has its `204` it will not deliver the
+event again. A deploy that replaced the pod mid-dispatch used to lose the wake with no note and no
+session (rig!282 waited 17 h). Two things now keep it:
+
+- **Drain.** On `SIGTERM` the relay answers new hooks and re-drive requests `503`, so GitLab or the
+  nightly report sends them again, to the new pod. It waits for the dispatches already in flight for
+  up to 300 s (`relay/shutdown.ts`), then ends the runtime waits still open so their failure notes
+  post, gives those 15 s, and exits. `kit-relay` and `kit-relay-cloud` have a 330 s grace period
+  for it (`deploy.nix`, `deploy-cloud.nix`).
+- **Record and resend.** With a database, every event that reaches the agent stage gets a row in
+  `relay_dispatch_intent` before its dispatch starts: the webhook body (it carries no credential),
+  the event header and which handler took it. The row is finished with the outcome when the dispatch
+  settles: dispatched, ignored, skipped by the preflight, or failed with its note. Six minutes after
+  a relay starts, when the pod it replaced has finished draining, it claims every unfinished row of
+  another process between one minute and 24 hours old and sends each once through the ordinary
+  dispatch path of the same handler, a stored connection's included, so the preflight still decides
+  whether the wake is wanted. A claimed row is never claimed again. Finished rows are swept after
+  seven days. The table takes two more connections from the relay's Postgres budget.
+
+A wake older than a day, or one lost with no database, is the nightly `stalled-merges` report's: it
+reads every enrolled project and asks the relay for the wake again.
 
 #### The silent-wake detector
 
@@ -365,7 +390,8 @@ Those refusals and the skip are answered before anything is created. The dispatc
 a dispatch that fails afterwards leaves its failure note on the merge request rather than changing
 the answer.
 
-The nightly `stalled-merges` job in `slopkit/agency` is its only caller. See
+The nightly `stalled-merges` job in `slopkit/agency` is its only caller; it reports on every
+enrolled project, so the wakes it asks for name the project each finding is in. See
 [`../docs/maintenance-checks.md`](../docs/maintenance-checks.md#the-nightly-re-drive).
 
 The console needs `KIT_CONSOLE_OAUTH_CLIENT_ID`, `KIT_CONSOLE_OAUTH_CLIENT_SECRET`,

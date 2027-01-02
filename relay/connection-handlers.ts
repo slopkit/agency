@@ -21,12 +21,16 @@ import { tokenProvider, type TokenProvider } from "../src/tenants/tokens.ts";
 import type { ForgeConnection } from "../src/tenants/types.ts";
 import { readBody, WEBHOOK_MAX_BODY_BYTES } from "./http-body.ts";
 import { ackOnce, sendBody, sendText } from "./reply.ts";
+import type { DispatchIntent } from "./dispatch-intents.ts";
 import type { RelayDeps } from "./server.ts";
 
-export type RelayHandler = (
+export type RelayHandler = ((
   req: IncomingMessage,
   res: ServerResponse,
-) => Promise<void>;
+) => Promise<void>) & {
+  /** Send again a wake of this handler's that another relay never finished. */
+  resume?: (intent: DispatchIntent) => Promise<void>;
+};
 
 /** Builds a connection's handler; the router injects one, tests a recorder. */
 export type ConnectionHandlerBuilder = (
@@ -180,6 +184,8 @@ export function createConnectionHandlers(
         connection,
         transcripts: null,
         issuePipelines: false,
+        // The same key finds this handler again when a wake it took is resent.
+        intentHandler: key,
       });
     })();
     handlers.set(key, { at: now(), handler: pending });
