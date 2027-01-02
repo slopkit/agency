@@ -2,6 +2,7 @@ import type { RuntimeApi, DispatchDeps } from "../dispatch.ts";
 import { serveRedriveRequest, type RedriveRequestDeps } from "../redrive.ts";
 import { sendJson } from "../reply.ts";
 import { REDRIVE_PATH } from "../../src/integration/stall-redrive.ts";
+import { isDraining, trackInflight } from "../shutdown.ts";
 import { webhookTokenRefusal } from "../webhook.ts";
 import type { RouteHandler } from "./types.ts";
 
@@ -30,8 +31,13 @@ export function createRedriveHandler(deps: RedriveRouteDeps): RouteHandler {
       sendJson(res, 401, { outcome: "refused", reason: refusal });
       return true;
     }
+    if (isDraining()) {
+      // Refused, so the report counts no attempt and asks again tomorrow.
+      sendJson(res, 503, { outcome: "refused", reason: "relay restarting" });
+      return true;
+    }
     const client = deps.resolveClient();
-    await serveRedriveRequest(req, res, {
+    await trackInflight(serveRedriveRequest(req, res, {
       env: deps.env,
       client,
       dispatchDeps: client ? deps.buildDispatchDeps(client) : null,
@@ -40,7 +46,7 @@ export function createRedriveHandler(deps: RedriveRouteDeps): RouteHandler {
       readMrPipelines: deps.readMrPipelines,
       readProjectPath: deps.readProjectPath,
       ...(deps.now ? { now: deps.now } : {}),
-    });
+    }));
     return true;
   };
 }

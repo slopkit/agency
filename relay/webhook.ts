@@ -33,6 +33,8 @@ import {
 } from "./observability.ts";
 import { ackOnce, sendBody, sendText } from "./reply.ts";
 import { recordWebhookRefusal, webhookTarget } from "./webhook-refusal.ts";
+import type { DispatchIntent, DispatchIntents } from "./dispatch-intents.ts";
+import { isDraining, trackInflight } from "./shutdown.ts";
 
 /** Public /hooks/gitlab URL: KIT_WEBHOOK_URL, else Host on the inbound request. */
 export function webhookHookUrl(
@@ -105,6 +107,13 @@ export type WebhookWiring = {
     subscriptionLine?: string;
     defaultBranch: string;
   }) => Promise<AgentHandleResult>;
+  /**
+   * Where a wake is recorded before its dispatch (`dispatch-intents.ts`);
+   * null records nothing, as without a database.
+   */
+  intents?: DispatchIntents | null;
+  /** This handler's key in that record: `""` for the env tenant. */
+  intentHandler?: string;
 };
 
 type WebhookRun = {
@@ -176,6 +185,20 @@ async function readEvent(
     }
   }
   const payload = JSON.parse(raw) as Record<string, unknown>;
+  if (!describeEvent(run, wiring, payload)) {
+    refuse(run, 500, `project id missing object_kind=${run.kind}`);
+    sendBody(run.res, 500, "project id missing from webhook");
+    return false;
+  }
+  return true;
+}
+
+/** The event, project and forge a payload names; false when it names no project. */
+function describeEvent(
+  run: WebhookRun,
+  wiring: WebhookWiring,
+  payload: Record<string, unknown>,
+): boolean {
   run.parsed = payload;
   const event = run.onGitHub
     ? gitHubEvent(run.gitlabEvent, payload)
@@ -198,13 +221,7 @@ async function readEvent(
   run.projectId = projectId;
   run.ref = ref;
   run.apiToken = gitlabToken(wiring.env);
-
-  if (!projectId) {
-    refuse(run, 500, `project id missing object_kind=${kind}`);
-    sendBody(run.res, 500, "project id missing from webhook");
-    return false;
-  }
-  return true;
+  return Boolean(projectId);
 }
 
 /**
@@ -410,16 +427,54 @@ async function handleAgentEvent(
   run: WebhookRun,
   wiring: WebhookWiring,
 ): Promise<boolean> {
-  const event = run.event as ForgeEvent;
-  const projectId = run.projectId as string;
-  const kind = run.kind as string;
   // --- Agent / lifecycle: Rig create / prompt / wipe (no MR pipelines) ---
   // Ack before the dispatch: preflight + clone + the Rig trigger routinely
   // outlive GitLab's ~10s webhook timeout, which is recorded as a delivery
   // failure (and can auto-disable the hook after 4 in a row). The handler
   // still awaits the dispatch so the promise resolves after the work.
   // A matched `merge_request` subscription already acked above.
+  //
+  // From the ack on, the forge will not send this event again, so the wake is
+  // recorded first. The write starts before the ack and is awaited after it:
+  // the ack never waits on the database, and a stopping relay waits for this
+  // handler, write included (`shutdown.ts`).
+  const intent = beginIntent(run, wiring);
   ackOnce(run.res);
+  await dispatchRecorded(run, wiring, await intent);
+  return false;
+}
+
+/** The wake's row, or null when there is no record or it could not be written. */
+async function beginIntent(
+  run: WebhookRun,
+  wiring: WebhookWiring,
+): Promise<string | null> {
+  if (!wiring.intents || !run.parsed) return null;
+  try {
+    return await wiring.intents.begin({
+      handler: wiring.intentHandler ?? "",
+      onGitHub: run.onGitHub,
+      gitlabEvent: run.gitlabEvent,
+      payload: run.parsed,
+      ...(run.subscriptionLine ? { subscriptionLine: run.subscriptionLine } : {}),
+    });
+  } catch (error) {
+    // No record costs this wake its second chance, not the wake itself.
+    console.error(`relay: dispatch intent not recorded: ${errorMessage(error)}`);
+    return null;
+  }
+}
+
+/** Dispatch the agent stage and finish its row with what happened. */
+async function dispatchRecorded(
+  run: WebhookRun,
+  wiring: WebhookWiring,
+  intentId: string | null,
+): Promise<void> {
+  const event = run.event as ForgeEvent;
+  const projectId = run.projectId as string;
+  const kind = run.kind as string;
+  let outcome = "failed";
   try {
     const handled = await wiring.dispatchAgent({
       event,
@@ -431,21 +486,69 @@ async function handleAgentEvent(
       defaultBranch: run.ref as string,
     });
     if (!handled) {
+      outcome = "ignored";
       console.log(`relay: ignore object_kind=${kind}`);
-      return false;
-    }
-    if (handled.error) {
+    } else if (handled.error) {
+      outcome = `failed: ${handled.error}`;
       console.error(`relay: ${handled.error}`);
-      return false;
+    } else {
+      outcome = `dispatched ${handled.dispatched}`;
+      console.log(
+        `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
+      );
     }
-    console.log(
-      `relay: dispatched ${handled.dispatched} session(s) project=${projectId} kind=${kind}`,
-    );
   } catch (error) {
     const message = errorMessage(error);
+    outcome = `failed: ${message}`;
     console.error(`relay: ${message}`);
+  } finally {
+    if (intentId && wiring.intents) {
+      try {
+        await wiring.intents.finish(intentId, outcome);
+      } catch (error) {
+        // An unfinished row is resent once by the next relay, and the
+        // preflight answers for a wake that already ran.
+        console.error(`relay: dispatch intent not finished: ${errorMessage(error)}`);
+      }
+    }
   }
-  return false;
+}
+
+/**
+ * Send again a wake another relay process took and never finished.
+ *
+ * Only the agent stage runs: the hook, the labels, the push sync and the
+ * subscription prompts were the first delivery's business, and the
+ * subscription line it composed rides in the row.
+ */
+export async function resumeWebhookDispatch(
+  intent: DispatchIntent,
+  wiring: WebhookWiring,
+): Promise<void> {
+  const run: WebhookRun = {
+    req: null as unknown as IncomingMessage,
+    res: null as unknown as ServerResponse,
+    onGitHub: intent.onGitHub,
+    gitlabEvent: intent.gitlabEvent,
+    bodyBytes: null,
+    parsed: null,
+    ...(intent.subscriptionLine ? { subscriptionLine: intent.subscriptionLine } : {}),
+  };
+  let described = false;
+  try {
+    described = describeEvent(run, wiring, intent.payload);
+  } catch (error) {
+    console.error(`relay: resume ${intent.id} unreadable: ${errorMessage(error)}`);
+  }
+  if (!described) {
+    await wiring.intents?.finish(intent.id, "failed: payload names no project");
+    return;
+  }
+  console.log(
+    `relay: resume dispatch ${intent.id} taken ${intent.at} by ${intent.owner} ` +
+      `project=${run.projectId} kind=${run.kind}`,
+  );
+  await trackInflight(dispatchRecorded(run, wiring, intent.id));
 }
 
 /**
@@ -494,13 +597,22 @@ async function runWebhookTransaction(
 export function createWebhookHandler(wiring: WebhookWiring) {
   const onGitHub = forgeKindFromEnv(wiring.env) === "github";
   const path = onGitHub ? "/hooks/github" : "/hooks/gitlab";
-  return async (
+  const handle = async (
     req: IncomingMessage,
     res: ServerResponse,
     url: URL,
   ): Promise<boolean> => {
     if (req.method !== "POST" || url.pathname !== path) return false;
-    await runWebhookTransaction(req, res, wiring, onGitHub);
+    if (isDraining()) {
+      // A stopping relay takes no new wake: the forge delivers this one again,
+      // and the pod that replaces this one takes it.
+      sendText(res, 503, "relay restarting");
+      return true;
+    }
+    await trackInflight(runWebhookTransaction(req, res, wiring, onGitHub));
     return true;
   };
+  return Object.assign(handle, {
+    resume: (intent: DispatchIntent) => resumeWebhookDispatch(intent, wiring),
+  });
 }

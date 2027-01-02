@@ -1777,3 +1777,74 @@ describe("report-stalled-merges — a transient GitLab read", () => {
     expect(waits).toEqual([2_500, 8_500]);
   });
 });
+
+describe("report-stalled-merges — every enrolled project", () => {
+  /** The token's projects: two enrolled, one throwaway, one never enrolled. */
+  const PROJECTS = [
+    { id: 102, path_with_namespace: "slopkit/agency", web_url: "https://g/slopkit/agency", default_branch: "main" },
+    { id: 7, path_with_namespace: "slopkit/rig", web_url: "https://g/slopkit/rig", default_branch: "main" },
+    { id: 900, path_with_namespace: "slopkit/dev-agency/test-1", web_url: "https://g/t", default_branch: "main" },
+    { id: 55, path_with_namespace: "slopkit/notes", web_url: "https://g/slopkit/notes", default_branch: "main" },
+  ];
+
+  function enrolledFetch(base: Stub, opts: { unreadable?: string } = {}) {
+    const urls: string[] = [];
+    const fetchImpl = async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      urls.push(`${method} ${url}`);
+      if (url.includes("/projects?membership=true")) return json(PROJECTS);
+      const enrolment = /\/projects\/(\d+)\/repository\/files\//.exec(url);
+      if (enrolment) {
+        return new Response(null, { status: enrolment[1] === "55" ? 404 : 200 });
+      }
+      if (/\/projects\/\d+\/repository\/branches\//.test(url)) {
+        return json({ commit: { id: "abc" } });
+      }
+      if (opts.unreadable && url.includes(`/projects/${encodeURIComponent(opts.unreadable)}/issues`)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return base.fetchImpl(input, init);
+    };
+    return { fetchImpl: fetchImpl as typeof fetch, urls };
+  }
+
+  const reportedPaths = (urls: string[]) =>
+    [...new Set(urls.flatMap((line) => {
+      const match = /\/projects\/([^/?]+)\/(issues|merge_requests)/.exec(line);
+      return match ? [decodeURIComponent(match[1] as string)] : [];
+    }))];
+
+  it("reports on each enrolled project and names how many it read", async () => {
+    const { log, text } = capture();
+    const stub = enrolledFetch(stubFetch({}));
+    const code = await main({
+      args: ["--all-enrolled", "--no-issue"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl: stub.fetchImpl,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(reportedPaths(stub.urls)).toEqual(["slopkit/agency", "slopkit/rig"]);
+    expect(text()).toContain("report-stalled-merges: project slopkit/rig (7)");
+    expect(text()).toContain("report-stalled-merges: projects=2 failed=0");
+  });
+
+  it("keeps going past a project it cannot read and exits non-zero", async () => {
+    const { log, text } = capture();
+    const errors: string[] = [];
+    const stub = enrolledFetch(stubFetch({}), { unreadable: "slopkit/agency" });
+    const code = await main({
+      args: ["--all-enrolled", "--no-issue"],
+      env: { GITLAB_TOKEN: "t" },
+      fetchImpl: stub.fetchImpl,
+      log,
+      logError: (...args) => errors.push(args.join(" ")),
+      sleep: async () => {},
+    });
+    expect(code).toBe(1);
+    expect(reportedPaths(stub.urls)).toContain("slopkit/rig");
+    expect(errors.join("\n")).toContain("slopkit/agency");
+    expect(text()).toContain("report-stalled-merges: projects=2 failed=1");
+  });
+});

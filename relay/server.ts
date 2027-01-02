@@ -90,9 +90,22 @@ import {
   resolveClient,
 } from "./env-deps.ts";
 import { eventLogFromEnv, type RelayEventLog } from "./event-log.ts";
-import { createConnectionHandlers } from "./connection-handlers.ts";
+import {
+  dispatchIntentsFromEnv,
+  type DispatchIntent,
+  type DispatchIntents,
+} from "./dispatch-intents.ts";
+import {
+  RECOVERY_DELAY_MS,
+  RECOVERY_MAX_AGE_MS,
+  RECOVERY_MIN_AGE_MS,
+  shutdownRelay,
+} from "./shutdown.ts";
+import {
+  createConnectionHandlers,
+  type RelayHandler as ConnectionRelayHandler,
+} from "./connection-handlers.ts";
 import { sendBody } from "./reply.ts";
-import { abandonWaitingWakes } from "./runtime-wait.ts";
 import { dispatchAgentEvent } from "./agent-dispatch/dispatcher.ts";
 import { createConnectionsHandler } from "./routes/connections.ts";
 import { createHostedAccountHandler } from "./routes/hosted-account.ts";
@@ -178,6 +191,17 @@ export type RelayDeps = {
   }) => Promise<void>;
   /** The durable event log; `null` runs the relay on its in-memory ring. */
   eventLog?: RelayEventLog | null;
+  /**
+   * Where wakes are recorded before their dispatch, for the next relay to
+   * resend what this one did not finish. Defaults to the relay's database;
+   * `null` records nothing.
+   */
+  dispatchIntents?: DispatchIntents | null;
+  /**
+   * This handler's key in that record: `""` (the default) for the env tenant,
+   * the connection (and repository) key for a stored connection's handler.
+   */
+  intentHandler?: string;
   /** Replaces the console handler in tests. */
   consoleHandler?: (
     req: IncomingMessage,
@@ -765,6 +789,10 @@ export function createRelayHandler(
   const webhookHandler = createWebhookHandler({
     env,
     connection,
+    intents: deps.dispatchIntents !== undefined
+      ? deps.dispatchIntents
+      : dispatchIntentsFromEnv(env),
+    intentHandler: deps.intentHandler ?? "",
     issuePipelines: deps.issuePipelines !== false,
     ensureWebhookOnce,
     ensureLabelsOnce,
@@ -852,15 +880,15 @@ export function createRelayHandler(
     },
   ];
 
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
     for (const route of routes) {
       if (await route(req, res, url)) return;
     }
   };
+  // The way a wake this handler's kind took in another process is sent again.
+  return Object.assign(handle, { resume: webhookHandler.resume });
 }
-
-type RelayHandler = ReturnType<typeof createRelayHandler>;
 
 /**
  * The relay with its stored connections.
@@ -893,7 +921,7 @@ export function createRelayRouter(
     registry?: TenantRegistry;
     secrets?: SecretStore;
     /** Builds a connection's handler; tests inject a recorder. */
-    handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => RelayHandler;
+    handlerFor?: (env: NodeJS.ProcessEnv, deps: RelayDeps) => ConnectionRelayHandler;
     now?: () => number;
     /** Token providers per connection; tests inject fakes. */
     tokensFor?: (connection: ForgeConnection) => TokenProvider;
@@ -902,7 +930,9 @@ export function createRelayRouter(
     /** The console session, for the hosted account routes; tests inject one. */
     consoleSession?: (req: IncomingMessage) => Promise<ConsoleSession | null>;
   } = {},
-): RelayHandler {
+): ConnectionRelayHandler & {
+  recover: (intents?: DispatchIntents | null) => Promise<number>;
+} {
   const main = createRelayHandler(env, withDependencyScanReaders(deps, env));
   const hosted = isHosted(env);
   const store = opts.store !== undefined
@@ -961,12 +991,58 @@ export function createRelayRouter(
     return true;
   });
 
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url || "/", "http://relay.local");
     for (const route of routes) {
       if (await route(req, res, url)) return;
     }
   };
+
+  /** The handler that took a wake, by its key; null when its connection is gone. */
+  const handlerOf = async (key: string): Promise<ConnectionRelayHandler | null> => {
+    if (key === "") return main;
+    const [id, repo] = key.split("\n") as [string, string | undefined];
+    const connection = await registry.connection(id);
+    if (!connection) return null;
+    return await connections.handlerFor(connection, repo);
+  };
+
+  /**
+   * Resend every wake another relay process took and never finished
+   * (`dispatch-intents.ts`). Each is claimed once; the preflight decides
+   * whether it is still wanted. Resolves to how many were claimed.
+   */
+  const recover = async (
+    intents: DispatchIntents | null = deps.dispatchIntents !== undefined
+      ? deps.dispatchIntents
+      : dispatchIntentsFromEnv(env),
+  ): Promise<number> => {
+    if (!intents) return 0;
+    const claimed = await intents.claimUnfinished({
+      minAgeMs: RECOVERY_MIN_AGE_MS,
+      maxAgeMs: RECOVERY_MAX_AGE_MS,
+    });
+    if (claimed.length) {
+      console.log(`relay: resending ${claimed.length} unfinished dispatch(es)`);
+    }
+    await Promise.all(claimed.map(async (intent: DispatchIntent) => {
+      try {
+        const handler = await handlerOf(intent.handler);
+        if (!handler?.resume) {
+          await intents.finish(intent.id, "failed: its connection is gone");
+          return;
+        }
+        await handler.resume(intent);
+      } catch (error) {
+        const message = errorMessage(error);
+        console.error(`relay: resume ${intent.id} failed: ${message}`);
+        await intents.finish(intent.id, `failed: ${message}`).catch(() => {});
+      }
+    }));
+    return claimed.length;
+  };
+
+  return Object.assign(handle, { recover });
 }
 
 /**
@@ -1009,6 +1085,13 @@ if (import.meta.main) {
   }
   const handler = createRelayRouter();
   startRelayScheduler(process.env);
+  // Late enough that a pod this one replaced has finished draining: an earlier
+  // look would resend a wake that pod is still sending (`RECOVERY_DELAY_MS`).
+  setTimeout(() => {
+    handler.recover().catch((error: unknown) => {
+      console.error(`relay: dispatch recovery failed: ${errorMessage(error)}`);
+    });
+  }, RECOVERY_DELAY_MS);
   createServer((req, res) => {
     handler(req, res).catch((error) => {
       console.error("relay handler failed", error);
@@ -1021,12 +1104,10 @@ if (import.meta.main) {
   }).listen(port, () => {
     console.log(`slopkit webhook relay on :${port}`);
   });
+  // Node is the container's first process, so SIGTERM does nothing unless
+  // handled: the relay drains its dispatches and exits itself, inside the
+  // pod's grace period (deploy.nix), before the SIGKILL.
   process.once("SIGTERM", () => {
-    const wakes = abandonWaitingWakes();
-    if (wakes) console.log(`relay: stopping with ${wakes} wake(s) waiting for another try`);
-    // Time for those wakes' failure notes, then the signal does what it does
-    // without a handler: it ends a local relay, and a container's first process
-    // ignores it, so work in flight keeps the pod's grace period.
-    setTimeout(() => process.kill(process.pid, "SIGTERM"), wakes ? 15_000 : 0);
+    void shutdownRelay({ exit: (code) => process.exit(code) });
   });
 }

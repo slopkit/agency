@@ -93,6 +93,10 @@
         port = 8787;
         healthPath = "/health";
         prefix = [ "/" ];
+        # A stopping relay waits up to 300 s for the wakes it already acked, then
+        # 15 s for their failure notes (relay/shutdown.ts); the default 30 s cut
+        # those dispatches off mid-trigger.
+        deploy.terminationGracePeriodSeconds = 330;
       };
     };
   };
