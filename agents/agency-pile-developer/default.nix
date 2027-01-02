@@ -12,7 +12,9 @@
     layers.review-writing
     layers.osmani-security
     layers.impeccable
-    layers.agent-browser
+    # A plan asks for the product's Hunt suite to pass before Review. Brings
+    # node, bun and agent-browser.
+    layers.hunt
     layers.pile-stage-build
   ];
 }

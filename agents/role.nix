@@ -51,6 +51,15 @@ in
       GIT_COMMITTER_NAME = "bot-${role}";
       GIT_COMMITTER_EMAIL = "bot-${role}@slopkit.dev";
     };
+    # What git in the role's shell commits as (`EVERY_ROLE_SHELL_ENV` passes it
+    # on). The push tool brings its own identity, but `git merge` and a local
+    # commit failed without one ("Please tell me who you are") and roles made
+    # names up. System scope, so that a repository's own settings win.
+    services.flue.env.GIT_CONFIG_SYSTEM = "${builtins.toFile "gitconfig" ''
+      [user]
+        name = bot-${role}
+        email = bot-${role}@slopkit.dev
+    ''}";
     # `ask` names the asking role to the shared memory-ask session.
     services.mem-ask.env.MEM_ROLE = role;
   };

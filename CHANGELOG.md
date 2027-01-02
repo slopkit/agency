@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Added
 
+- Git in a role's shell has an author, `bot-<role>`, so `git merge` and a local commit work without `-c user.name=…`. Roles used to make a name up, or failed with "Please tell me who you are".
+- The Pile developer's image has Hunt (`hunt`, node and bun), as the tester's does, so it can run a product's end-to-end tests before it hands over. With a Rig of 2027-01-02 or later, both may open `localhost` in the browser.
 - In SlopKit Pile, a role keeps its Outcome to three sentences and says each thing once: doubts go into `open`, and plans and findings into files (`plan.md`, `review.md`, `findings.md`) that the next Stage gets. Needs a Pile whose `finish_stage` takes `open`. The workflow changed: run `scripts/pile-install.sh` again.
 - In SlopKit Pile, a role shows a result with many parts on one drawn page (`show_ui`) before it ends its Stage: three or more pictures, how several things came out, or numbers to compare. The tester puts what does not work at the top and the pictures of a criterion side by side. Everything else stays words.
 - Every role can read a shared cache of compiled Rust code: each image, the operator's and those for Pile included, composes the new `layers/rust-cache`, which hands it the optional secret `MBX_CACHE_TOKEN`. The runtime, or in Pile the token that starts the session, holds the value; hosted tenants get none. See [docs/pile.md](docs/pile.md).

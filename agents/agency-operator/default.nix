@@ -60,6 +60,12 @@ in
   # Template addresses; the runtime rebinds them per session in every
   # service's env, OpenCode's included.
   agent.services.opencode.env = {
+    # As in ../role.nix: what git in the shell commits as.
+    GIT_CONFIG_SYSTEM = "${builtins.toFile "gitconfig" ''
+      [user]
+        name = bot-operator
+        email = bot-operator@slopkit.dev
+    ''}";
     MEM_MCP_URL = "http://127.0.0.1:7341/mcp";
     MEM_ASK_MCP_URL = "http://127.0.0.1:7343/mcp";
   };

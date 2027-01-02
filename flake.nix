@@ -846,18 +846,25 @@
           agency-session-tools =
             pkgs.runCommand "check-agency-session-tools"
               {
-                inherit developerRoot stewardRoot;
+                inherit developerRoot stewardRoot developer;
+                nativeBuildInputs = [
+                  pkgs.git
+                  pkgs.jq
+                ];
               }
               ''
                 set -euo pipefail
                 for root in "$developerRoot" "$stewardRoot"; do
-                  for tool in sed awk diff rg glab gh; do
+                  for tool in sed awk diff rg glab gh ps pkill getent file tar; do
                     if [ ! -x "$root/bin/$tool" ]; then
                       echo "missing '$tool' in $root/bin" >&2
                       exit 1
                     fi
                   done
                 done
+                # A commit in the role's shell has the role's bot as its author.
+                export GIT_CONFIG_SYSTEM="$(jq -r .services.flue.env.GIT_CONFIG_SYSTEM "$developer/services.json")"
+                HOME=$PWD git var GIT_AUTHOR_IDENT | grep -q '^bot-developer <bot-developer@slopkit.dev>'
                 touch "$out"
               '';
         }
