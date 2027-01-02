@@ -387,12 +387,14 @@ function initialString(
  *   work that CI compiled. A project's dev environment picks it up.
  * - `GIT_CONFIG_SYSTEM` (the role's image), for every role: a git config that
  *   names the role's bot, so that `git merge` and a local commit have an author.
+ * - `GITLAB_HOST` (the `agency` layer), for every role: without it `glab` talks
+ *   to gitlab.com, and sends the role's token there.
  */
 const LAYER_SHELL_ENV: Partial<Record<KitRole, readonly string[]>> = {
   developer: ["OPENROUTER_API_KEY"],
   tester: ["OPENROUTER_API_KEY", "HUNT_TOKEN", "HUNT_SDK"],
 };
-const EVERY_ROLE_SHELL_ENV = ["GIT_CONFIG_SYSTEM", "MBX_CACHE_TOKEN"] as const;
+const EVERY_ROLE_SHELL_ENV = ["GITLAB_HOST", "GIT_CONFIG_SYSTEM", "MBX_CACHE_TOKEN"] as const;
 
 /** The values of `EVERY_ROLE_SHELL_ENV` and the role's `LAYER_SHELL_ENV`; one with no value is left out, never "". */
 function layerShellEnv(role: KitRole): Record<string, string> {

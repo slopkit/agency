@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { ALL_KIT_ROLES } from "../roles.ts";
 import { cloneDepthForRole, resolveJobClone } from "./clone.ts";
 
 function mockProjectAndMr(opts: {
@@ -234,12 +235,8 @@ describe("resolveJobClone", () => {
 });
 
 describe("cloneDepthForRole", () => {
-  it("gives the roles that diff against the target the full history", () => {
-    for (const role of ["janitor", "reviewer", "developer", "documenter"]) {
-      expect(cloneDepthForRole(role)).toBe(0);
-    }
-    for (const role of ["tester", "steward", "planner", "scaffolder"]) {
-      expect(cloneDepthForRole(role)).toBeUndefined();
-    }
+  it("gives every role that reads an MR the full history", () => {
+    const snapshots = ALL_KIT_ROLES.filter((role) => cloneDepthForRole(role) !== 0);
+    expect([...snapshots].sort()).toEqual(["indexer", "operator", "steward"]);
   });
 });

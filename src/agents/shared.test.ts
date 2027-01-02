@@ -320,12 +320,14 @@ describe("the layer variables a role's shell gets", () => {
     expect(shellEnv("developer").OPENROUTER_API_KEY).toBe("sk-or-test");
   });
 
-  it("gives the Rust cache's read token and the bot's git config to every role", () => {
+  it("gives the cache token, the bot's git config and the GitLab host to every role", () => {
+    vi.stubEnv("GITLAB_HOST", "gitlab.example.com");
     vi.stubEnv("MBX_CACHE_TOKEN", "mbx-test");
     vi.stubEnv("GIT_CONFIG_SYSTEM", "/nix/store/x-gitconfig");
     for (const role of ALL_KIT_ROLES) {
       expect(shellEnv(role).MBX_CACHE_TOKEN, role).toBe("mbx-test");
       expect(shellEnv(role).GIT_CONFIG_SYSTEM, role).toBe("/nix/store/x-gitconfig");
+      expect(shellEnv(role).GITLAB_HOST, role).toBe("gitlab.example.com");
     }
   });
 
