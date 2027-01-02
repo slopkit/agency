@@ -23,6 +23,7 @@ let
     unslop = kit.layers.unslop;
     agency = import ../layers/agency/default.nix;
     slopkit-feedback = import ../layers/slopkit-feedback/default.nix;
+    rust-cache = import ../layers/rust-cache/default.nix;
     # mem's memory layer: the mem service and `ask`, wired into Flue. It
     # composes `memory-services` (the two services, no harness), which the
     # operator composes on its own.

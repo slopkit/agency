@@ -38,6 +38,7 @@ in
     layers.protector
     layers.quickpage
     layers.agent-browser
+    layers.rust-cache
     layers.operator-kit
     # mem's memory services (the mem service and `ask`), the same ones the
     # Flue roles mount. OpenCode reaches them through the operator-kit

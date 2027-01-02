@@ -320,6 +320,13 @@ describe("the layer variables a role's shell gets", () => {
     expect(shellEnv("developer").OPENROUTER_API_KEY).toBe("sk-or-test");
   });
 
+  it("gives the read token of the Rust cache to every role", () => {
+    vi.stubEnv("MBX_CACHE_TOKEN", "mbx-test");
+    for (const role of ALL_KIT_ROLES) {
+      expect(shellEnv(role).MBX_CACHE_TOKEN, role).toBe("mbx-test");
+    }
+  });
+
   it("leaves a variable unset, not empty, when the session has none", () => {
     vi.stubEnv("OPENROUTER_API_KEY", undefined);
     expect(shellEnv("developer").OPENROUTER_API_KEY).toBeUndefined();

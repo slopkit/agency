@@ -383,16 +383,19 @@ function initialString(
  *   proofs on free models. The role's own model stays on its own provider.
  * - `HUNT_TOKEN` and `HUNT_SDK` (rig's `hunt` layer): Hunt's hosted service,
  *   which keeps runs and Scenario Videos, and the Step SDK to link.
+ * - `MBX_CACHE_TOKEN` (the `rust-cache` layer), for every role: reads the Rust
+ *   work that CI compiled. A project's dev environment picks it up.
  */
 const LAYER_SHELL_ENV: Partial<Record<KitRole, readonly string[]>> = {
   developer: ["OPENROUTER_API_KEY"],
   tester: ["OPENROUTER_API_KEY", "HUNT_TOKEN", "HUNT_SDK"],
 };
+const EVERY_ROLE_SHELL_ENV = ["MBX_CACHE_TOKEN"] as const;
 
-/** The role's `LAYER_SHELL_ENV` values; one with no value is left out, never "". */
+/** The values of `EVERY_ROLE_SHELL_ENV` and the role's `LAYER_SHELL_ENV`; one with no value is left out, never "". */
 function layerShellEnv(role: KitRole): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const name of LAYER_SHELL_ENV[role] ?? []) {
+  for (const name of [...EVERY_ROLE_SHELL_ENV, ...(LAYER_SHELL_ENV[role] ?? [])]) {
     const value = process.env[name];
     if (value) env[name] = value;
   }
