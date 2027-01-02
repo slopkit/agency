@@ -74,15 +74,20 @@ function heldTrigger() {
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const state = { entered: 0 };
   mock.client.trigger = async (input: TriggerInput) => {
+    state.entered += 1;
     await held;
     mock.triggered.push(input);
     return { ok: true, status: 202, session: input.sessionName };
   };
-  return { mock, release: () => release() };
+  /** Resolves once the dispatch is inside the trigger. */
+  const inTrigger = () =>
+    vi.waitFor(() => expect(state.entered).toBe(1), { timeout: 10_000 });
+  return { mock, release: () => release(), inTrigger };
 }
 
-/** Let the handler reach the trigger. */
+/** Let the stop reach its wait. */
 async function settle() {
   for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
@@ -103,7 +108,7 @@ afterEach(() => {
 describe("durable dispatch", () => {
   it("records the wake before the dispatch and finishes it when the trigger settles", async () => {
     const intents = createMemoryDispatchIntents({ owner: "a" });
-    const { mock, release } = heldTrigger();
+    const { mock, release, inTrigger } = heldTrigger();
     const handler = createRelayHandler(HOOK_ENV, {
       ...quiet,
       client: mock.client,
@@ -111,7 +116,7 @@ describe("durable dispatch", () => {
     });
     const { handled, done } = post(handler);
     expect((await done).status).toBe(204);
-    await settle();
+    await inTrigger();
     expect(intents.rows).toHaveLength(1);
     expect(intents.rows[0]).toMatchObject({ handler: "", onGitHub: false, owner: "a" });
     expect(intents.rows[0]?.finishedAt).toBeUndefined();
@@ -131,7 +136,7 @@ describe("durable dispatch", () => {
     });
     const { done } = post(a);
     expect((await done).status).toBe(204);
-    await settle();
+    await dying.inTrigger();
     expect(dying.mock.triggered).toEqual([]);
 
     // Relay B starts and looks a few minutes later.
@@ -277,7 +282,7 @@ describe("durable dispatch", () => {
 describe("shutdownRelay", () => {
   it("waits for the dispatch in flight, answers new hooks 503, then exits", async () => {
     const intents = createMemoryDispatchIntents({ owner: "a" });
-    const { mock, release } = heldTrigger();
+    const { mock, release, inTrigger } = heldTrigger();
     const handler = createRelayHandler(HOOK_ENV, {
       ...quiet,
       client: mock.client,
@@ -285,7 +290,7 @@ describe("shutdownRelay", () => {
     });
     const first = post(handler);
     expect((await first.done).status).toBe(204);
-    await settle();
+    await inTrigger();
     expect(inflightCount()).toBe(1);
 
     const exit = vi.fn();
@@ -322,7 +327,7 @@ describe("shutdownRelay", () => {
 
   it("exits at the bound and leaves the unfinished wake for the next relay", async () => {
     const intents = createMemoryDispatchIntents({ owner: "a" });
-    const { mock } = heldTrigger();
+    const { mock, inTrigger } = heldTrigger();
     const handler = createRelayHandler(HOOK_ENV, {
       ...quiet,
       client: mock.client,
@@ -330,7 +335,7 @@ describe("shutdownRelay", () => {
     });
     const { done } = post(handler);
     await done;
-    await settle();
+    await inTrigger();
     const exit = vi.fn();
     const lines: string[] = [];
     await shutdownRelay({ exit, boundMs: 20, noteMs: 20, log: (line) => lines.push(line) });
