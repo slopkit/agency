@@ -62,6 +62,11 @@
     mergeable = false;
   };
 
+  files.".config/secretspec/config.toml" = {
+    source = ./secretspec.toml;
+    mergeable = false;
+  };
+
   files."AGENTS.md" = {
     source = ./AGENTS.md;
     mergeable = true;

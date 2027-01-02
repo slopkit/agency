@@ -429,6 +429,9 @@
                   # would break every `devenv` build. The empty setting disables it.
                   grep -q '^build-users-group =$' "$role/.config/nix/nix.conf"
                   ! grep -q 'local-overlay-store' "$role/.config/nix/nix.conf"
+                  # Without a default provider, `devenv shell` fails in every
+                  # project that uses secretspec.
+                  grep -q '^provider = "env"$' "$role/.config/secretspec/config.toml"
                   test -x "$(jq -r .path "$role/runtime.json")/devenv"
                   # `devenv` shells out to `nix`; the runtime's PATH injection is
                   # optional, so the image must carry an engine of its own.
